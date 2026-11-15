@@ -11,7 +11,7 @@ import { React } from "@webpack/common";
 import { SEEN_FLUSH_INTERVAL_MS } from "../config";
 // Intentional cycle history <-> blobs. Both modules only reference each other's
 // function declarations at runtime, so ESM handles it. Do not "fix" by inlining.
-import { revokeBlobObjectUrl } from "./blobs";
+import { cancelBlobFetches, revokeBlobObjectUrl } from "./blobs";
 import {
     AvatarHistory,
     AvatarRecord,
@@ -272,6 +272,7 @@ export async function recordAvatarSeen(userId: string, rec: AvatarRecord): Promi
 export async function removeRecord(userId: string, rec: AvatarRecord): Promise<void> {
     const entry = history[userId];
     if (!entry?.records.includes(rec)) return;
+    cancelBlobFetches(userId, [rec]);
     const next = entry.records.filter(r => r !== rec);
     if (next.length) history[userId] = { records: next, lastSeenAt: entry.lastSeenAt };
     else delete history[userId];
@@ -285,6 +286,9 @@ export async function removeRecord(userId: string, rec: AvatarRecord): Promise<v
 export async function clearUserHistory(userId: string): Promise<void> {
     const recs = getHistory(userId);
     if (!recs.length) return;
+    // Block in-flight writes before the first await, so a completed CDN fetch
+    // cannot restore a copy while this deletion is still in progress.
+    cancelBlobFetches(userId, recs);
     // lastSeenAt goes with the entry: with no records there is nothing to confirm.
     await delMany(recs.map(r => blobKeyFor(userId, r.hash)));
     for (const r of recs) revokeBlobObjectUrl(userId, r);

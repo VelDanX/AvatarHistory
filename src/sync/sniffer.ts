@@ -223,6 +223,12 @@ export function stopRecentSync(): void {
     lastResourceIndex = 0;
 }
 
+/** Forgets which user+hash pairs were already handled, so a history reset
+ *  lets avatars still on screen be recorded again without a restart. */
+export function clearSeenAvatars(): void {
+    seen.clear();
+}
+
 export function isSniffingEnabled(): boolean {
     return enabled();
 }

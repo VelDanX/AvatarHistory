@@ -137,7 +137,7 @@ export function startAvatarHistory(): void {
     });
 }
 
-export function stopAvatarHistory(): void {
+export async function stopAvatarHistory(): Promise<void> {
     // Supersede any store bootstrap still in flight and drop everything
     // whenStoreLoaded() deferred. A restart reopens the exact window this gate
     // protects, so bumping the generation here is what stops a stale record or
@@ -151,6 +151,8 @@ export function stopAvatarHistory(): void {
     stopRecentSync();
     stopBackgroundSync();
     clearBlobUrls();
-    // A sweep may have touched the store moments before shutdown.
-    void flushHistory();
+    // A sweep may have touched the store moments before shutdown. The plugin
+    // manager does not await stop(), so catch here as well as awaiting: a failed
+    // flush must still have an owner and leave the rest of stop() completed.
+    await flushHistory().catch(e => log.warn("Shutdown: failed to flush avatar history", e));
 }

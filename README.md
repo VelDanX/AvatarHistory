@@ -33,7 +33,7 @@ Vencord / Equicord userplugin that passively records avatar changes and lets you
 
 ![Context menu](docs/screenshots/context-menu.png)
 
-**Profile section** — the user profile modal shows an "Avatar history" section and a preview of the last 4 avatars, each with its date as a tooltip. The previews themselves are inert: the header is the single clickable target (it opens the gallery at the current avatar) and carries the counter — "1 change" or "N changes". The newest preview is badged "Current", because history is stored newest first:
+**Profile section** — the user profile modal shows an "Avatar history" section and a preview of the last 4 avatars, each with its date as a tooltip. Every thumbnail is clickable and opens the gallery on that very avatar; the header opens it on the current one and carries the counter — "1 change" or "N changes". The newest preview is badged "Current", because history is stored newest first:
 
 ![Profile section](docs/screenshots/profile-section.png)
 
@@ -214,7 +214,7 @@ refactor cannot break the rest of the plugin.
 
 ![Контекстное меню](docs/screenshots/context-menu.png)
 
-**Секция в профиле** — в модалке профиля отображается секция «Avatar history» и превью последних 4 аватаров, у каждого в подсказке дата. Сами превью не кликабельны: единственная точка входа — шапка (она открывает галерею с текущего аватара), на ней же счётчик — «1 change» или «N changes». Новейшее превью помечено бейджем «Current», потому что история хранится от новых к старым:
+**Секция в профиле** — в модалке профиля отображается секция «Avatar history» и превью последних 4 аватаров, у каждого в подсказке дата. Кликабельна каждая миниатюра — она открывает галерею на своём аватаре; шапка открывает её на текущем аватаре и несёт счётчик — «1 change» или «N changes». Новейшее превью помечено бейджем «Current», потому что история хранится от новых к старым:
 
 ![Секция в профиле](docs/screenshots/profile-section.png)
 

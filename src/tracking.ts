@@ -33,6 +33,7 @@ import {
 import { BackgroundSync } from "./sync/bgSync";
 import { checkCdnExists, purgeInvalidRecords } from "./sync/cdn";
 import { pullRecentFromServer } from "./sync/recentSync";
+import { clearSeenAvatars } from "./sync/sniffer";
 
 const log = new Logger("AvatarHistory");
 
@@ -176,6 +177,8 @@ export async function resetAndResync(): Promise<void> {
     // right after the history it guarded was erased. resetAllHistory cannot
     // reach it (different module), so it is cleared here, next to the reset.
     avatarAttempts.clear();
+    // Same for the sniffer's dedupe set.
+    clearSeenAvatars();
     showToast({ text: "AvatarHistory: history cleared", variant: "success" });
     if (settings.store.trackSelf && self) {
         // resetAllHistory also cleared the tracked set — restore self.

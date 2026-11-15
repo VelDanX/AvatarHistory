@@ -84,6 +84,7 @@ export const settings = definePluginSettings({
         default: DEFAULT_POLL_INTERVAL_SECONDS,
         description: "How often (in seconds) tracked users' avatars are re-checked in the background",
         hidden: () => settings.store.pollIntervalMode !== "manual",
+        isValid: (value: string) => (value !== "" && Number(value) > 0) || "Interval must be a positive number of seconds",
     },
 });
 

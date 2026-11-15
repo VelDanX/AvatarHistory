@@ -41,18 +41,25 @@ export async function exportHistory(): Promise<Blob> {
 }
 
 const IMPORT_HASH_RE = /^(a_)?[0-9a-f]{32}$/i;
+// Snowflakes only: the key indexes `history` directly, so "__proto__" and
+// friends must never get that far.
+const IMPORT_USER_ID_RE = /^\d{15,21}$/;
 const VALID_FORMATS: ReadonlySet<string> = new Set(["png", "gif", "webp"]);
+
+function isNonNegativeFiniteNumber(value: unknown): value is number {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
 
 function isValidRecord(v: unknown): v is AvatarRecord {
     if (!v || typeof v !== "object") return false;
     const r = v as Partial<AvatarRecord>;
     return typeof r.hash === "string" && IMPORT_HASH_RE.test(r.hash)
-        && typeof r.timestamp === "number" && Number.isFinite(r.timestamp)
+        && typeof r.timestamp === "number" && Number.isFinite(r.timestamp) && r.timestamp > 0
         && typeof r.format === "string" && VALID_FORMATS.has(r.format)
-        && typeof r.size === "number"
+        && isNonNegativeFiniteNumber(r.size)
         && typeof r.hasBlob === "boolean"
-        && typeof r.width === "number"
-        && typeof r.height === "number";
+        && isNonNegativeFiniteNumber(r.width)
+        && isNonNegativeFiniteNumber(r.height);
 }
 
 export async function parseImport(data: string): Promise<number> {
@@ -65,14 +72,13 @@ export async function parseImport(data: string): Promise<number> {
 
     let imported = 0;
     for (const [userId, recs] of Object.entries(parsed.users)) {
-        if (!Array.isArray(recs)) continue;
+        if (!IMPORT_USER_ID_RE.test(userId) || !Array.isArray(recs)) continue;
         const existing = getHistory(userId);
         const fresh: AvatarRecord[] = [];
         for (const rec of recs) {
             if (!isValidRecord(rec)) continue;
             if (existing.some(r => sameHash(r.hash, rec.hash)) || fresh.some(r => sameHash(r.hash, rec.hash))) continue;
             rec.hasBlob = false;
-            rec.size = 0;
             fresh.push(rec);
         }
         if (!fresh.length) continue;

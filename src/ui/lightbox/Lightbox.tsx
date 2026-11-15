@@ -262,7 +262,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
     // follows whenever the record changes.
     const onZoomChange = useCallback((s: number) => setScale(s), []);
 
-    const isSelf = userId === UserStore.getCurrentUser().id;
+    const isSelf = userId === UserStore.getCurrentUser()?.id;
 
     // Single source of truth for confirm actions, invoked ONLY from the buttons'
     // onClick. (These used to fire twice: a capture-phase window click listener

@@ -91,9 +91,9 @@ export default definePlugin({
         log.info("AvatarHistory started");
     },
 
-    stop() {
-        stopAvatarHistory();
+    async stop() {
         removeProfileSection("avatarHistory");
+        await stopAvatarHistory();
         log.info("AvatarHistory stopped");
     },
 });

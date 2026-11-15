@@ -7,7 +7,7 @@
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { Logger } from "@utils/Logger";
 import { User } from "@vencord/discord-types";
-import { Menu, RelationshipStore, UserStore } from "@webpack/common";
+import { Alerts, Menu, RelationshipStore, UserStore } from "@webpack/common";
 
 import { settings } from "./settings";
 import { isTracked, setTracked } from "./store";
@@ -23,6 +23,19 @@ const log = new Logger("AvatarHistory");
  */
 function recordFromMenu(user: User, what: string): void {
     void recordUserAvatar(user).catch(e => log.warn(`"${what}": failed to record ${user.id}`, e));
+}
+
+/** resetAndResync erases every user's history, blobs included, in one go —
+ *  worth a confirmation instead of firing straight from the menu. */
+function confirmGlobalReset(): void {
+    Alerts.show({
+        title: "Reset avatar history",
+        body: "This erases the history of every user, including local image copies. It cannot be undone.",
+        confirmText: "Reset",
+        confirmColor: "danger",
+        cancelText: "Cancel",
+        onConfirm: () => void resetAndResync().catch(e => log.warn("Reset avatar history: failed", e)),
+    });
 }
 
 export const userContextPatch: NavContextMenuPatchCallback = (children, { user }: { user?: User }) => {
@@ -69,7 +82,7 @@ export const userContextPatch: NavContextMenuPatchCallback = (children, { user }
                 key="vc-avh-reset"
                 id="vc-avh-reset"
                 label="Reset avatar history (all users)"
-                action={() => void resetAndResync()}
+                action={confirmGlobalReset}
             />
         );
     }

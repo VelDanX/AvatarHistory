@@ -18,15 +18,30 @@ const log = new Logger("AvatarHistory");
 const pendingBlobs = new Map<string, Promise<Blob | null>>();
 const blobObjectUrls = new Map<string, string>();
 
+const revokedBlobFetches = new Set<string>();
+
+/** Marks a deleted copy. A slower read or fetch must not put it back after
+ *  its history record is gone. The tombstone is released when that fetch ends,
+ *  so a later, intentional recording of the same hash can cache it again. */
+export function cancelBlobFetches(userId: string, recs: AvatarRecord[]): void {
+    const prefix = `${userId}:`;
+    for (const rec of recs) revokedBlobFetches.add(`${prefix}${rec.hash}`);
+}
+
 export async function fetchAvatarBlob(userId: string, rec: AvatarRecord): Promise<Blob | null> {
     const key = blobKeyFor(userId, rec.hash);
     const inflight = pendingBlobs.get(key);
     if (inflight) return inflight;
+    revokedBlobFetches.delete(key);
 
     const promise = (async () => {
+        // A new request before deletion is a deliberate cache attempt, and the
+        // pendingBlobs dedupe above cannot share a deleted item's old promise.
+        revokedBlobFetches.delete(key);
         try {
             const cached = await get<Blob>(key);
             if (cached) {
+                if (revokedBlobFetches.has(key)) return null;
                 // A blob read back out of the store is a real persisted copy.
                 measureIfNeeded(userId, rec, cached);
                 updateRecord(userId, rec, { hasBlob: true, size: cached.size });
@@ -75,10 +90,15 @@ export async function fetchAvatarBlob(userId: string, rec: AvatarRecord): Promis
                 updateRecord(userId, rec, { size: blob.size });
                 return blob;
             }
+            if (revokedBlobFetches.has(key)) {
+                revokedBlobFetches.delete(key);
+                return blob;
+            }
             await set(key, blob);
             updateRecord(userId, rec, { hasBlob: true, size: blob.size });
             return blob;
         } catch (e) {
+            revokedBlobFetches.delete(key);
             log.debug("fetchAvatarBlob failed", userId, rec.hash, e);
             return null;
         } finally {
@@ -194,23 +214,31 @@ function blobToPngDataUrl(blob: Blob): Promise<string | null> {
     return new Promise(resolve => {
         const url = URL.createObjectURL(blob);
         const img = new Image();
+        let settled = false;
+        // Bounded like every other image wait here: a decode that never fires
+        // load/error would leave the apply button spinning.
+        const timer = setTimeout(() => finish(null), BLOB_FETCH_TIMEOUT_MS);
+        function finish(result: string | null): void {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            img.onload = img.onerror = null;
+            URL.revokeObjectURL(url);
+            resolve(result);
+        }
         img.onload = () => {
             const canvas = document.createElement("canvas");
             canvas.width = img.naturalWidth;
             canvas.height = img.naturalHeight;
             const ctx = canvas.getContext("2d");
-            URL.revokeObjectURL(url);
             if (!ctx) {
-                resolve(null);
+                finish(null);
                 return;
             }
             ctx.drawImage(img, 0, 0);
-            resolve(canvas.toDataURL("image/png"));
+            finish(canvas.toDataURL("image/png"));
         };
-        img.onerror = () => {
-            URL.revokeObjectURL(url);
-            resolve(null);
-        };
+        img.onerror = () => finish(null);
         img.src = url;
     });
 }

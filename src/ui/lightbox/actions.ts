@@ -80,10 +80,14 @@ export async function applyAvatar(userId: string, rec: AvatarRecord): Promise<vo
     }
 }
 
-/** Exports all history to a JSON file download. */
+/** Exports all history to a JSON file download. Shows its own toast on failure. */
 export async function exportHistoryFile(): Promise<void> {
-    const blob = await exportHistory();
-    saveFile(new File([blob], `avatar-history-${new Date().toISOString().slice(0, 10)}.json`, { type: "application/json" }));
+    try {
+        const blob = await exportHistory();
+        saveFile(new File([blob], `avatar-history-${new Date().toISOString().slice(0, 10)}.json`, { type: "application/json" }));
+    } catch {
+        showToast({ text: "Failed to export avatar history", variant: "critical" });
+    }
 }
 
 /** Imports an avatar-history JSON file. Shows its own toasts. */
