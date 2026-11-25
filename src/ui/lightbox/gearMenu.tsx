@@ -15,12 +15,14 @@ export function openGearMenu(
         rememberCurrent(): void;
         isTrackedUser: boolean;
         toggleTrack(): void;
+        trackingDisabled: boolean;
+        automaticTrackingLabel?: string;
         onClear(): void;
     }
 ): void {
     e.preventDefault();
     e.stopPropagation();
-    const { rememberCurrent, isTrackedUser, toggleTrack, onClear } = deps;
+    const { rememberCurrent, isTrackedUser, toggleTrack, trackingDisabled, automaticTrackingLabel, onClear } = deps;
     ContextMenuApi.openContextMenu(e, () => (
         <Menu.Menu
             navId="vc-avh-lb-actions"
@@ -36,7 +38,8 @@ export function openGearMenu(
                 />
                 <Menu.MenuItem
                     id="track"
-                    label={isTrackedUser ? "Stop tracking changes" : "Track avatar changes"}
+                    label={automaticTrackingLabel ?? (isTrackedUser ? "Stop tracking changes" : "Track avatar changes")}
+                    disabled={trackingDisabled}
                     action={toggleTrack}
                 />
             </Menu.MenuGroup>

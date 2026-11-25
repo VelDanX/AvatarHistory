@@ -8,7 +8,7 @@ import { Logger } from "@utils/Logger";
 import { UserStore } from "@webpack/common";
 
 import { migratePollIntervalSetting, settings } from "./settings";
-import { clearBlobUrls, flushHistory, loadStore, setTracked } from "./store";
+import { clearBlobUrls, flushHistory, invalidateStoreOperations, loadStore, setTracked } from "./store";
 import { purgeInvalidRecords } from "./sync/cdn";
 import { startGatewayTracking, stopGatewayTracking } from "./sync/gateway";
 import { pullRecentFromServer } from "./sync/recentSync";
@@ -94,12 +94,17 @@ export function startAvatarHistory(): void {
     let resolveReady!: () => void;
     storeReady = new Promise<void>(r => resolveReady = r);
 
+    // Start the read before any collector can capture the store generation.
+    // In particular, startRecentSync immediately scans avatars already on
+    // screen; their wait on storeReady must not mistake this same load for a
+    // reset/restart and discard the whole initial scan.
+    const loading = loadStore();
     startRecentSync(isAnyTrackingActive, storeReady, shouldTrack);
     startBackgroundSync(storeReady);
     // Taps the WebSocket the client already holds; gated on storeReady inside.
     startGatewayTracking(storeReady);
 
-    void loadStore().then(() => {
+    void loading.then(() => {
         // A stop() (or a fast stop→start) supersedes this bootstrap before the
         // read finishes: skip recording self and back-filling gaps into a store
         // the next start() has not (re)loaded yet.
@@ -112,7 +117,10 @@ export function startAvatarHistory(): void {
                 // chain ends in a catch — otherwise a failed startup record
                 // would surface as an unhandled rejection with no attribution.
                 void setTracked(self.id, true)
-                    .then(() => recordUserAvatar(self))
+                    .then(() => {
+                        if (myGen !== generation) return;
+                        return recordUserAvatar(self);
+                    })
                     .catch(e => log.warn("Startup: failed to record own avatar", e));
             }
         }
@@ -144,6 +152,7 @@ export async function stopAvatarHistory(): Promise<void> {
     // a superseded bootstrap tail from landing on the store the next start()
     // has not reloaded yet.
     generation++;
+    invalidateStoreOperations();
     storeLoaded = false;
     storeReady = null;
     log.info("Stopped");

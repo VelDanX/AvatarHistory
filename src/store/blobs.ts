@@ -17,15 +17,19 @@ const log = new Logger("AvatarHistory");
 
 const pendingBlobs = new Map<string, Promise<Blob | null>>();
 const blobObjectUrls = new Map<string, string>();
+const pendingBlobObjectUrls = new Map<string, Promise<string | null>>();
 
 const revokedBlobFetches = new Set<string>();
+const revokedBlobObjectUrls = new Set<string>();
 
 /** Marks a deleted copy. A slower read or fetch must not put it back after
  *  its history record is gone. The tombstone is released when that fetch ends,
  *  so a later, intentional recording of the same hash can cache it again. */
 export function cancelBlobFetches(userId: string, recs: AvatarRecord[]): void {
-    const prefix = `${userId}:`;
-    for (const rec of recs) revokedBlobFetches.add(`${prefix}${rec.hash}`);
+    for (const rec of recs) {
+        const key = blobKeyFor(userId, rec.hash);
+        if (pendingBlobs.has(key)) revokedBlobFetches.add(key);
+    }
 }
 
 export async function fetchAvatarBlob(userId: string, rec: AvatarRecord): Promise<Blob | null> {
@@ -102,6 +106,7 @@ export async function fetchAvatarBlob(userId: string, rec: AvatarRecord): Promis
             log.debug("fetchAvatarBlob failed", userId, rec.hash, e);
             return null;
         } finally {
+            revokedBlobFetches.delete(key);
             pendingBlobs.delete(key);
         }
     })();
@@ -114,21 +119,34 @@ export async function getBlobObjectUrl(userId: string, rec: AvatarRecord): Promi
     const key = `${userId}:${rec.hash}`;
     const existing = blobObjectUrls.get(key);
     if (existing) return existing;
-    const blob = await fetchAvatarBlob(userId, rec);
-    if (!blob) return null;
-    const url = URL.createObjectURL(blob);
-    blobObjectUrls.set(key, url);
-    return url;
+    const inflight = pendingBlobObjectUrls.get(key);
+    if (inflight) return inflight;
+
+    const promise = (async () => {
+        const blob = await fetchAvatarBlob(userId, rec);
+        if (!blob || revokedBlobObjectUrls.has(key)) return null;
+        const url = URL.createObjectURL(blob);
+        blobObjectUrls.set(key, url);
+        return url;
+    })().finally(() => {
+        pendingBlobObjectUrls.delete(key);
+        revokedBlobObjectUrls.delete(key);
+    });
+    pendingBlobObjectUrls.set(key, promise);
+    return promise;
 }
 
 export function revokeBlobObjectUrl(userId: string, rec: AvatarRecord): void {
     const key = `${userId}:${rec.hash}`;
+    // A late blob read must not recreate an URL after its record was removed.
+    if (pendingBlobObjectUrls.has(key)) revokedBlobObjectUrls.add(key);
     const url = blobObjectUrls.get(key);
     if (url) URL.revokeObjectURL(url);
     blobObjectUrls.delete(key);
 }
 
 export function clearBlobUrls(): void {
+    for (const key of pendingBlobObjectUrls.keys()) revokedBlobObjectUrls.add(key);
     for (const url of blobObjectUrls.values()) URL.revokeObjectURL(url);
     blobObjectUrls.clear();
 }

@@ -10,6 +10,7 @@ import { RenderModalProps } from "@vencord/discord-types";
 import {
     moment,
     openModal,
+    RelationshipStore,
     showToast,
     useCallback,
     useEffect,
@@ -18,6 +19,7 @@ import {
     useState
 } from "@webpack/common";
 
+import { settings } from "../../settings";
 import {
     AvatarRecord,
     buildAvatarUrl,
@@ -33,7 +35,7 @@ import { ConfirmBar } from "./ConfirmBar";
 import { openGearMenu } from "./gearMenu";
 import { openImageContextMenu } from "./imageMenu";
 import { LightboxToolbar } from "./LightboxToolbar";
-import { useLightboxState } from "./useLightboxState";
+import { edgeNavigationAt, useLightboxState } from "./useLightboxState";
 
 const cl = classNameFactory("vc-avh-");
 const SWIPE_THRESHOLD = 48;
@@ -109,12 +111,14 @@ function NavButton({ dir, onClick }: { dir: "left" | "right"; onClick(): void; }
  *  reset); dragging pans. The image is magnified inside its frame and never
  *  leaves it. Every new scale is handed to `onZoomChange`, starting from the
  *  fit scale each remount brings. */
-function StageImage({ userId, rec, onContextMenu, onZoomChange }: {
+function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange }: {
     userId: string;
     rec: AvatarRecord;
     onContextMenu(e: React.MouseEvent): void;
     /** Called with the current scale whenever it changes. */
     onZoomChange(scale: number): void;
+    /** Reports the actual displayed source, including CDN fallback winners. */
+    onSourceChange(hash: string, src: string): void;
 }) {
     const { src, onLoad, onError } = useAvatarImage(userId, rec, STAGE_SIZES);
     const imgRef = useRef<HTMLImageElement | null>(null);
@@ -122,6 +126,10 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange }: {
     const [view, setView] = useState(viewRef.current);
     const [panning, setPanning] = useState(false);
     const drag = useRef<{ x: number; y: number; panX: number; panY: number; } | null>(null);
+
+    useEffect(() => {
+        onSourceChange(rec.hash, src);
+    }, [onSourceChange, rec.hash, src]);
 
     const applyView = useCallback((next: { s: number; x: number; y: number; }): void => {
         viewRef.current = next;
@@ -240,45 +248,67 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
         index,
         setIndex,
         go,
-        recRef,
         railRef,
         keySinkRef,
         touchX,
         registerActiveRef,
     } = useLightboxState(userId, initialIndex, onClose);
+    const isSelf = userId === UserStore.getCurrentUser()?.id;
     const tracked = useTrackedUsers();
-    const isTrackedUser = tracked.has(userId);
-    const toggleTrack = () => void setTracked(userId, !isTrackedUser);
+    const autoTrackedFriend = !isSelf && settings.store.trackFriends && RelationshipStore.isFriend(userId);
+    const isTrackedUser = isSelf ? settings.store.trackSelf : autoTrackedFriend || tracked.has(userId);
+    const toggleTrack = () => {
+        void setTracked(userId, !tracked.has(userId)).catch(() => {
+            showToast({ text: "Failed to update tracking", variant: "critical" });
+        });
+    };
 
-    const [confirmDelete, setConfirmDelete] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState<AvatarRecord | null>(null);
     const [confirmClear, setConfirmClear] = useState(false);
-    const [confirmSet, setConfirmSet] = useState(false);
+    const [setTarget, setSetTarget] = useState<AvatarRecord | null>(null);
     const [setting, setSetting] = useState(false);
     /** Current stage zoom, mirrored up from StageImage; 1 is the fit size. */
     const [scale, setScale] = useState(ZOOM_MIN);
+    const [stageSource, setStageSource] = useState<{ hash: string; url: string; } | null>(null);
+
+    const onStageSourceChange = useCallback((hash: string, url: string) => {
+        setStageSource({ hash, url });
+    }, []);
 
     // The stage image's zoom, kept in the parent so the info pill can show it.
     // StageImage remounts (and resets to the fit scale) per record, so this
     // follows whenever the record changes.
     const onZoomChange = useCallback((s: number) => setScale(s), []);
 
-    const isSelf = userId === UserStore.getCurrentUser()?.id;
+    // A record-scoped confirmation must not follow navigation to another hash.
+    // The captured target below also covers a confirm click in the same frame.
+    useEffect(() => {
+        setDeleteTarget(null);
+        setSetTarget(null);
+    }, [rec?.hash]);
 
     // Single source of truth for confirm actions, invoked ONLY from the buttons'
     // onClick. (These used to fire twice: a capture-phase window click listener
     // on [data-confirm] plus the React onClick.)
-    const confirmDeleteRecord = (): void => {
-        const r = recRef.current;
-        setConfirmDelete(false);
-        if (!r) return;
-        void removeRecord(userId, r);
-        showToast({ text: "Avatar deleted", variant: "success" });
+    const confirmDeleteRecord = async (): Promise<void> => {
+        const target = deleteTarget;
+        setDeleteTarget(null);
+        if (!target) return;
+        try {
+            if (await removeRecord(userId, target)) showToast({ text: "Avatar deleted", variant: "success" });
+        } catch {
+            showToast({ text: "Failed to delete avatar", variant: "critical" });
+        }
     };
 
-    const confirmClearHistory = (): void => {
+    const confirmClearHistory = async (): Promise<void> => {
         setConfirmClear(false);
-        void clearUserHistory(userId);
-        showToast({ text: "History cleared", variant: "success" });
+        try {
+            await clearUserHistory(userId);
+            showToast({ text: "History cleared", variant: "success" });
+        } catch {
+            showToast({ text: "Failed to clear history", variant: "critical" });
+        }
     };
 
     const handleRememberCurrent = async (): Promise<void> => {
@@ -287,12 +317,12 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
     };
 
     const handleApplyAvatar = async (): Promise<void> => {
-        const r = recRef.current;
-        if (!r || setting) return;
+        const target = setTarget;
+        if (!target || setting) return;
         setSetting(true);
-        setConfirmSet(false);
+        setSetTarget(null);
         try {
-            await applyAvatar(userId, r);
+            await applyAvatar(userId, target);
         } finally {
             setSetting(false);
         }
@@ -302,31 +332,39 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
 
     // While a confirm bar is open it owns the rail's slot, so the thumbnails
     // fade out instead of sitting behind it (see .vc-avh-confirming).
-    const confirming = confirmDelete || confirmClear || confirmSet;
+    const confirming = deleteTarget != null || confirmClear || setTarget != null;
 
     const date = moment(rec.timestamp);
-    // For the "copy URL" action, not for display: the size the stage itself
-    // asks for, capped at the avatar's own resolution, so the copied link is
-    // the one on screen and never claims a size the source does not have.
+    // Preferred CDN URL used until StageImage reports its actual source (and
+    // whenever that source is a local blob or the dated placeholder).
     const cdnUrl = buildAvatarUrl(userId, rec.hash, rec.format, recordCdnSize(rec, STAGE_SIZES[0]), rec.avatarId);
     const off = date.utcOffset();
     const tz = `${off < 0 ? "-" : "+"}${Math.floor(Math.abs(off) / 60)}${Math.abs(off) % 60 ? `:${String(Math.abs(off) % 60).padStart(2, "0")}` : ""}`;
 
     const handleDownload = (): void => void downloadAvatar(userId, rec);
-    const handleCopy = (): void => void copyWithToast(cdnUrl, "Avatar URL copied");
+    const handleCopy = (): void => {
+        const actual = stageSource?.hash === rec.hash && stageSource.url.startsWith("https://cdn.discordapp.com/")
+            ? stageSource.url
+            : cdnUrl;
+        void copyWithToast(actual, "Avatar URL copied");
+    };
 
     const imageMenuDeps = {
         isSelf,
-        onSet: () => setConfirmSet(true),
+        onSet: () => setSetTarget(rec),
         onDownload: handleDownload,
         onCopy: handleCopy,
-        onDelete: () => setConfirmDelete(true),
+        onDelete: () => setDeleteTarget(rec),
     };
 
     const gearMenuDeps = {
         rememberCurrent: () => void handleRememberCurrent(),
         isTrackedUser,
         toggleTrack,
+        trackingDisabled: isSelf || autoTrackedFriend,
+        automaticTrackingLabel: isSelf
+            ? settings.store.trackSelf ? "Tracked automatically (you)" : "Self tracking disabled in settings"
+            : autoTrackedFriend ? "Tracked automatically (friend)" : undefined,
         onClear: () => setConfirmClear(true),
     };
 
@@ -336,14 +374,26 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
             onMouseDown={() => keySinkRef.current?.focus()}
             onClick={e => {
                 if (e.target === e.currentTarget) {
-                    onClose();
+                    const direction = edgeNavigationAt(e.clientX, e.clientY, window.innerWidth, window.innerHeight);
+                    if (direction && recCount > 1) go(direction);
+                    else onClose();
                     return;
                 }
                 const el = e.target as HTMLElement;
                 const nav = el.closest?.("[data-nav]") as HTMLElement | null;
                 if (nav) go(nav.dataset.nav === "prev" ? -1 : 1);
             }}
-            onTouchStart={e => { touchX.current = e.touches[0]?.clientX ?? null; }}
+            onTouchStart={e => {
+                const target = e.target as HTMLElement;
+                if (target.closest?.(
+                    `.${cl("lb-rail")}, .${cl("lb-toolbar")}, .${cl("lb-confirm")}, `
+                    + `.${cl("lb-menu")}, [data-nav], .${cl("lb-img")}.${cl("zoomed")}`
+                )) {
+                    touchX.current = null;
+                    return;
+                }
+                touchX.current = e.touches[0]?.clientX ?? null;
+            }}
             onTouchEnd={e => {
                 const start = touchX.current;
                 touchX.current = null;
@@ -379,6 +429,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
                     rec={rec}
                     onContextMenu={e => openImageContextMenu(e, imageMenuDeps)}
                     onZoomChange={onZoomChange}
+                    onSourceChange={onStageSourceChange}
                 />
 
                 {recCount > 1 && <NavButton dir="right" onClick={() => go(1)} />}
@@ -388,20 +439,20 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
                 rec={rec}
                 isSelf={isSelf}
                 setting={setting}
-                onSet={() => setConfirmSet(true)}
+                onSet={() => setSetTarget(rec)}
                 onDownload={handleDownload}
                 onCopy={handleCopy}
-                onDelete={() => setConfirmDelete(true)}
+                onDelete={() => setDeleteTarget(rec)}
                 onMoreClick={e => openGearMenu(e, gearMenuDeps)}
                 onMoreContextMenu={e => openGearMenu(e, gearMenuDeps)}
             />
 
-            {confirmDelete && (
+            {deleteTarget && (
                 <ConfirmBar
                     text="Delete this avatar?"
                     okLabel="Delete"
-                    onOk={confirmDeleteRecord}
-                    onCancel={() => setConfirmDelete(false)}
+                    onOk={() => void confirmDeleteRecord()}
+                    onCancel={() => setDeleteTarget(null)}
                 />
             )}
 
@@ -409,19 +460,19 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
                 <ConfirmBar
                     text="Clear all history for this user?"
                     okLabel="Clear"
-                    onOk={confirmClearHistory}
+                    onOk={() => void confirmClearHistory()}
                     onCancel={() => setConfirmClear(false)}
                 />
             )}
 
-            {confirmSet && (
+            {setTarget && (
                 <ConfirmBar
                     text="Set this avatar on your Discord profile?"
                     okLabel="Set avatar"
                     busyLabel="Setting…"
                     busy={setting}
                     onOk={() => void handleApplyAvatar()}
-                    onCancel={() => setConfirmSet(false)}
+                    onCancel={() => setSetTarget(null)}
                 />
             )}
 
@@ -432,6 +483,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
                 onSelect={setIndex}
                 railRef={railRef}
                 registerActiveRef={registerActiveRef}
+                interactive={!confirming}
             />
 
             {setting && (

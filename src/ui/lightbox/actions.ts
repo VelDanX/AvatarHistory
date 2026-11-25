@@ -72,7 +72,7 @@ export async function applyAvatar(userId: string, rec: AvatarRecord): Promise<vo
     } catch (err) {
         const e = err as { body?: { message?: string; }; };
         const message = e?.body?.message;
-        if (rec.format === "gif" || /nitro|premium/i.test(message ?? "")) {
+        if (/nitro|premium/i.test(message ?? "")) {
             showToast({ text: "Animated avatars require Nitro", variant: "critical" });
         } else {
             showToast({ text: "Failed to set avatar", variant: "critical" });

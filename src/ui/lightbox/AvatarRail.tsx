@@ -124,7 +124,8 @@ export function AvatarRail({
     index,
     onSelect,
     railRef,
-    registerActiveRef
+    registerActiveRef,
+    interactive
 }: {
     userId: string;
     recs: AvatarRecord[];
@@ -132,6 +133,7 @@ export function AvatarRail({
     onSelect(i: number): void;
     railRef: React.RefObject<HTMLDivElement | null>;
     registerActiveRef(el: HTMLImageElement | null): void;
+    interactive: boolean;
 }) {
     const overflow = useRailOverflow(railRef, recs.length);
 
@@ -143,7 +145,7 @@ export function AvatarRail({
         <div className={cl("lb-rail", {
             "overflow-start": overflow.start,
             "overflow-end": overflow.end
-        })}>
+        })} inert={!interactive}>
             <div className={cl("lb-rail-scroll")} ref={railRef}>
                 {recs.map((r, i) => (
                     <RailThumb

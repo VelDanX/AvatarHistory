@@ -128,15 +128,31 @@ function migrateStoredHistory(raw: unknown): AvatarHistory | undefined {
     return Object.keys(out).length ? out : undefined;
 }
 
+let storeLoadGeneration = 0;
+
+/** Identifies the current store lifetime. Async collectors compare it after
+ *  awaits so a reset, restart or stop cannot finish with a stale write. */
+export function getStoreGeneration(): number {
+    return storeLoadGeneration;
+}
+
+export function invalidateStoreOperations(): void {
+    storeLoadGeneration++;
+}
+
 export async function loadStore(): Promise<void> {
+    const loadGeneration = ++storeLoadGeneration;
     const startedAt = Date.now();
     const h = await get<unknown>(HISTORY_KEY);
+    if (loadGeneration !== storeLoadGeneration) return;
     const t = await get<string[] | undefined>(TRACKED_KEY);
+    if (loadGeneration !== storeLoadGeneration) return;
     const users = migrateStoredHistory(h);
     if (users) {
         for (const [userId, entry] of Object.entries(users)) history[userId] = entry;
         // Rewrite once so the next start reads v2 directly.
         await persistHistory();
+        if (loadGeneration !== storeLoadGeneration) return;
     }
     if (t) trackedUsers = new Set(t.filter(id => typeof id === "string" && id));
     let records = 0;
@@ -247,9 +263,10 @@ export async function recordAvatarSeen(userId: string, rec: AvatarRecord): Promi
     const recs = entry?.records ?? [];
     const existing = recs.find(r => sameHash(r.hash, rec.hash));
     if (existing) {
-        // Rewriting the timestamp keeps the record at its index, so the descending
-        // order has to be restored or the newest record drops to the bottom.
-        if (rec.timestamp < existing.timestamp) {
+        // An older observation moves a record down. A fresh observation moves
+        // it up only when another hash is currently newest (A → B → A); merely
+        // confirming the already-current hash must not rewrite its history date.
+        if (rec.timestamp < existing.timestamp || (rec.timestamp > existing.timestamp && recs[0] !== existing)) {
             // One pass, one notify: `updateRecord` already persists and notifies,
             // so sorting on top would render twice and leave the order unpersisted.
             const i = recs.indexOf(existing);
@@ -269,17 +286,21 @@ export async function recordAvatarSeen(userId: string, rec: AvatarRecord): Promi
     notifyListeners();
 }
 
-export async function removeRecord(userId: string, rec: AvatarRecord): Promise<void> {
+export async function removeRecord(userId: string, rec: AvatarRecord): Promise<boolean> {
     const entry = history[userId];
-    if (!entry?.records.includes(rec)) return;
-    cancelBlobFetches(userId, [rec]);
-    const next = entry.records.filter(r => r !== rec);
+    // The caller may have held rec across an async CDN check while metadata
+    // replaced the immutable object. Hash identity selects the live record.
+    const live = entry?.records.find(r => r === rec || sameHash(r.hash, rec.hash));
+    if (!entry || !live) return false;
+    cancelBlobFetches(userId, [live]);
+    const next = entry.records.filter(r => r !== live);
     if (next.length) history[userId] = { records: next, lastSeenAt: entry.lastSeenAt };
     else delete history[userId];
-    await del(blobKeyFor(userId, rec.hash));
-    revokeBlobObjectUrl(userId, rec);
+    await del(blobKeyFor(userId, live.hash));
+    revokeBlobObjectUrl(userId, live);
     markHistoryDirty();
     notifyListeners();
+    return true;
 }
 
 /** Drops a user's whole history, blobs included — an orphaned blob is unreachable. */
@@ -298,16 +319,24 @@ export async function clearUserHistory(userId: string): Promise<void> {
 }
 
 export async function resetAllHistory(): Promise<void> {
+    // A snapshot still being read belongs to the pre-reset state and must not
+    // repopulate either history or the tracked set after this reset completes.
+    invalidateStoreOperations();
     const blobKeys: string[] = [];
     for (const [userId, entry] of Object.entries(history)) {
+        cancelBlobFetches(userId, entry.records);
         for (const r of entry.records) {
             blobKeys.push(blobKeyFor(userId, r.hash));
             revokeBlobObjectUrl(userId, r);
         }
     }
-    await delMany(blobKeys);
+    // Make the reset point synchronous: events after it are new observations,
+    // while every collector that started before it carries the old generation.
+    // Leaving the old entries writable until after delMany would let a new
+    // record land outside the deletion snapshot and then be erased as stale.
     for (const k of Object.keys(history)) delete history[k];
     trackedUsers = new Set();
+    await delMany(blobKeys);
     await set(TRACKED_KEY, []);
     await persistHistory();
     notifyTrackedListeners();

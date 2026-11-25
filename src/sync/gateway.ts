@@ -69,9 +69,12 @@ const lastLoggedState = new Map<string, string>();
 
 export function startGatewayTracking(ready: Promise<void>): void {
     if (unsubscribeAll) return;
-    unsubscribeAll = [];
+    const subscriptions: Array<() => void> = [];
+    unsubscribeAll = subscriptions;
     void ready.then(() => {
-        if (unsubscribeAll) storeReady = true;
+        // A ready promise from a superseded start must not unlock the new
+        // subscription before that generation's own store load has finished.
+        if (unsubscribeAll === subscriptions) storeReady = true;
     });
 
     for (const event of Object.keys(SOURCES) as Array<keyof typeof SOURCES>) {
@@ -115,7 +118,7 @@ export function startGatewayTracking(ready: Promise<void>): void {
             }
         };
         FluxDispatcher.subscribe(event, listener);
-        unsubscribeAll.push(() => FluxDispatcher.unsubscribe(event, listener));
+        subscriptions.push(() => FluxDispatcher.unsubscribe(event, listener));
     }
     log.info(`Gateway collection active: ${Object.keys(SOURCES).join(", ")}`);
 }

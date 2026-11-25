@@ -734,8 +734,8 @@
 }
 
 /* A confirm bar owns the rail's slot, so the thumbnails step aside. They stay
- * in the DOM: keyboard focus and the registerActiveRef rail.scrollTo keep
- * working, and a click can no longer land on an invisible thumbnail. */
+ * in the DOM for registerActiveRef/rail measurements, while `inert` keeps
+ * invisible thumbnails out of keyboard navigation and activation. */
 .vc-avh-confirming .vc-avh-lb-rail {
     opacity: 0;
     pointer-events: none;

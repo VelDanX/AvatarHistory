@@ -8,7 +8,7 @@ import { Logger } from "@utils/Logger";
 
 import { buildAvatarUrl } from "../cdnUrl";
 import { CDN_CHECK_TIMEOUT_MS, CDN_CONTROL_TTL_MS, GAP_FILL_STAGGER_MS } from "../config";
-import { getHistory, removeRecord } from "../store";
+import { getHistory, getStoreGeneration, removeRecord } from "../store";
 
 const log = new Logger("AvatarHistory");
 
@@ -133,6 +133,7 @@ export async function cdnAvatarExists(userId: string, hash: string, formats: Arr
 }
 
 export async function purgeInvalidRecords(userId: string, checker: CdnExistsChecker = defaultCdnExistsChecker): Promise<number> {
+    const generation = getStoreGeneration();
     const recs = getHistory(userId).filter(r => !r.hasBlob);
     let removed = 0;
     // Paced like every other record walk (fillHistoryGaps, the sweep): one
@@ -141,15 +142,20 @@ export async function purgeInvalidRecords(userId: string, checker: CdnExistsChec
     // a kept record `continue`s past any sleep at the tail of the loop.
     let paced = false;
     for (const rec of recs) {
+        if (generation !== getStoreGeneration()) break;
         if (paced) await new Promise(r => setTimeout(r, GAP_FILL_STAGGER_MS));
+        if (generation !== getStoreGeneration()) break;
         paced = true;
         const formats: Array<"png" | "gif" | "webp"> = rec.format === "gif" ? ["gif", "webp"] : ["png", "webp", "gif"];
         // Only remove on a definitively negative check — never drop a valid
         // record over a flaky network.
-        if ((await checker(userId, rec.hash, formats, rec.avatarId)) !== false) continue;
-        await removeRecord(userId, rec);
-        removed++;
-        log.info(`Removed invalid avatar ${rec.hash} for ${userId}`);
+        const verdict = await checker(userId, rec.hash, formats, rec.avatarId);
+        if (generation !== getStoreGeneration()) break;
+        if (verdict !== false) continue;
+        if (await removeRecord(userId, rec)) {
+            removed++;
+            log.info(`Removed invalid avatar ${rec.hash} for ${userId}`);
+        }
     }
     if (removed) log.info(`Purged ${removed} invalid avatar record(s) for ${userId}`);
     return removed;

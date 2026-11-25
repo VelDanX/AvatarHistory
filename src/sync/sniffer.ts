@@ -11,7 +11,7 @@ import {
     RESOURCE_SWEEP_INTERVAL_MS,
     SEEN_LIMIT
 } from "../config";
-import { AvatarRecord, fetchAvatarBlob, getHistory, recordAvatarSeen, sameHash, setLastSeen, updateRecord } from "../store";
+import { AvatarRecord, fetchAvatarBlob, getHistory, getStoreGeneration, recordAvatarSeen, sameHash, setLastSeen, updateRecord } from "../store";
 import { checkCdnExists } from "./cdn";
 
 const log = new Logger("AvatarHistory");
@@ -62,8 +62,10 @@ function makeRecord(raw: string, avatarId?: string): AvatarRecord | null {
 
 export async function recordHash(userId: string, hash: string, avatarId?: string): Promise<void> {
     if (!enabled()) return;
+    const generation = getStoreGeneration();
     if (!storeWasReady) {
         if (waitReady) await waitReady;
+        if (generation !== getStoreGeneration()) return;
         storeWasReady = true;
         if (!enabled()) return;
     }
@@ -76,6 +78,14 @@ export async function recordHash(userId: string, hash: string, avatarId?: string
     manageSeenLimit();
     const known = getHistory(userId).find(r => sameHash(r.hash, rec.hash));
     if (known) {
+        const newest = getHistory(userId)[0];
+        if (!avatarId && newest && !sameHash(newest.hash, known.hash)) {
+            // A live render can observe A → B → A even when all hashes are
+            // already known. Refresh only in that case; ordinary repeated
+            // renders of the current avatar keep their original history date.
+            await recordAvatarSeen(userId, rec);
+            if (generation !== getStoreGeneration() || !enabled()) return;
+        }
         if (avatarId && known.avatarId !== avatarId) {
             updateRecord(userId, known, { avatarId });
         }
@@ -90,6 +100,7 @@ export async function recordHash(userId: string, hash: string, avatarId?: string
     }
     const formats: Array<"png" | "gif" | "webp"> = rec.format === "gif" ? ["gif", "webp"] : ["png", "webp", "gif"];
     const exists = await checkCdnExists(userId, rec.hash, formats, avatarId);
+    if (generation !== getStoreGeneration() || !enabled()) return;
     if (exists === false) {
         log.info(`Skipped avatar ${rec.hash}: not a valid CDN image for ${userId}`);
         // Keep the key on purpose: the probe itself leaves a resource-timing
@@ -100,6 +111,7 @@ export async function recordHash(userId: string, hash: string, avatarId?: string
     // exists === null: record optimistically, purge cleans up if it really
     // does not exist.
     await recordAvatarSeen(userId, rec);
+    if (generation !== getStoreGeneration() || !enabled()) return;
     // Keep a local copy right away: a record without a blob is only a CDN link,
     // and Discord drops those hashes eventually.
     void fetchAvatarBlob(userId, rec);

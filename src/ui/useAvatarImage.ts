@@ -170,6 +170,9 @@ export function useAvatarImage(
     const hangTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useEffect(() => {
+        // A hasBlob update after an explicit repair should retry a placeholder,
+        // but must not restart the source chain for an already rendered image.
+        if (loadedRef.current) return;
         let cancelled = false;
         let probing = false;
         /** undefined = not settled yet (not the same as null = dead). */
@@ -254,10 +257,9 @@ export function useAvatarImage(
             // it null, which `settle` ignores: cancelled is already true.
             cancelProbe?.();
         };
-        // `rec.hasBlob` is deliberately not a dependency: the call above
-        // repairs a missing copy anyway, and re-running would un-freeze an
-        // image that already rendered.
-    }, [userId, rec.hash]);
+        // Retry when a download repairs a placeholder. The loadedRef guard
+        // above keeps this from replacing an image that already rendered.
+    }, [userId, rec.hash, rec.hasBlob]);
 
     return {
         src: shown,

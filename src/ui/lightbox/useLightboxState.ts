@@ -4,18 +4,25 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { classNameFactory } from "@utils/css";
 import { useCallback, useEffect, useRef, useState } from "@webpack/common";
 
 import { useHistory } from "../../store";
 
-const cl = classNameFactory("vc-avh-");
-
 /** Minimum distance from the screen edge before a click navigates the lightbox. */
 const CLICK_ZONE_MARGIN = 180;
 
-/** Current index, records, shared refs, and the global Esc/arrow + click-zone
- *  subscriptions. */
+/** Returns the previous/next direction for a blank stage-edge click, or 0 for
+ *  the centre/backdrop areas. Kept pure so the backdrop can navigate and close
+ *  from the same click instead of navigating on pointerdown and closing on click. */
+export function edgeNavigationAt(clientX: number, clientY: number, width: number, height: number): -1 | 0 | 1 {
+    if (clientY < height * 0.2 || clientY > height - 190) return 0;
+    const half = width / 2;
+    if (clientX < half - CLICK_ZONE_MARGIN) return -1;
+    if (clientX > half + CLICK_ZONE_MARGIN) return 1;
+    return 0;
+}
+
+/** Current index, records, shared refs, and the global Esc/arrow subscriptions. */
 export function useLightboxState(userId: string, initialIndex: number, onClose: () => void) {
     const [index, setIndex] = useState(initialIndex);
     const recs = useHistory(userId);
@@ -39,38 +46,10 @@ export function useLightboxState(userId: string, initialIndex: number, onClose: 
         setIndex(i => (recCount ? (i + dir + recCount) % recCount : 0));
     }, [recCount]);
 
-    // Focus the key sink and wire up the global Esc/arrow + click-zone consumers.
+    // Focus the key sink and wire up the global Esc/arrow consumers.
     useEffect(() => {
         const el = keySinkRef.current;
         if (el) el.focus();
-
-        const onPointerDown = (e: PointerEvent): void => {
-            if (e.pointerType === "touch") return;
-            const target = e.target as HTMLElement;
-            if (
-                target.closest?.("[data-nav]")
-                || target.closest?.("[data-thumb]")
-                || target.closest?.(`.${cl("lb-toolbar")}`)
-                || target.closest?.(`.${cl("lb-img")}`)
-                || target.closest?.(`.${cl("lb-confirm")}`)
-                || target.closest?.(`.${cl("lb-menu")}`)
-            ) return;
-            const { clientX, clientY } = e;
-            const w = window.innerWidth;
-            const h = window.innerHeight;
-            if (clientY < h * 0.2 || clientY > h - 190) return;
-            const half = w / 2;
-            if (clientX < half - CLICK_ZONE_MARGIN) {
-                e.preventDefault();
-                e.stopPropagation();
-                go(-1);
-            } else if (clientX > half + CLICK_ZONE_MARGIN) {
-                e.preventDefault();
-                e.stopPropagation();
-                go(1);
-            }
-        };
-        window.addEventListener("pointerdown", onPointerDown, true);
 
         const onKeyDown = (e: KeyboardEvent): void => {
             if (e.key === "Escape") onClose();
@@ -78,10 +57,7 @@ export function useLightboxState(userId: string, initialIndex: number, onClose: 
         };
         window.addEventListener("keydown", onKeyDown);
 
-        return () => {
-            window.removeEventListener("pointerdown", onPointerDown, true);
-            window.removeEventListener("keydown", onKeyDown);
-        };
+        return () => window.removeEventListener("keydown", onKeyDown);
     }, [go, onClose]);
 
     // Close when history becomes empty; clamp an out-of-range index.

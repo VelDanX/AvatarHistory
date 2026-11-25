@@ -21,6 +21,7 @@ import {
     AvatarRecord,
     fetchAvatarBlob,
     getHistory,
+    getStoreGeneration,
     getTrackedUsers,
     isTracked,
     recordAvatarSeen,
@@ -85,6 +86,7 @@ function claimAvatarAttempt(userId: string, hash: string): boolean {
 
 export async function recordUserAvatar(user: User): Promise<void> {
     if (!user.avatar) return;
+    const generation = getStoreGeneration();
     const rec = buildRecord(user.avatar);
     const known = getHistory(user.id).some(r => sameHash(r.hash, rec.hash));
     // checkCdnExists is tri-state: false = confirmed missing, null = inconclusive
@@ -96,9 +98,12 @@ export async function recordUserAvatar(user: User): Promise<void> {
         if (!claimAvatarAttempt(user.id, rec.hash)) return;
         const formats: Array<"png" | "gif" | "webp"> = rec.format === "gif" ? ["gif", "webp", "png"] : ["png", "webp", "gif"];
         let ok = await checkCdnExists(user.id, rec.hash, formats);
+        if (generation !== getStoreGeneration()) return;
         if (ok === false) {
             await new Promise(r => setTimeout(r, CDN_RETRY_DELAY_MS));
+            if (generation !== getStoreGeneration()) return;
             ok = await checkCdnExists(user.id, rec.hash, formats);
+            if (generation !== getStoreGeneration()) return;
         }
         if (ok === false) {
             log.info(`Skipped avatar ${rec.hash}: rejected by Discord (not on CDN)`);
@@ -107,6 +112,7 @@ export async function recordUserAvatar(user: User): Promise<void> {
         cdn = ok === null ? "inconclusive" : "ok";
     }
     await recordAvatarSeen(user.id, rec);
+    if (generation !== getStoreGeneration()) return;
     // A hash seen on a live user object is a confirmation, new or known.
     setLastSeen(user.id);
     // Only a hash that was not in the history before is worth a line — the
@@ -149,12 +155,15 @@ async function getSweepIds(): Promise<string[]> {
 }
 
 export async function fillHistoryGaps(): Promise<void> {
+    const generation = getStoreGeneration();
     const self = UserStore.getCurrentUser();
     const ids = new Set(await getTrackedUsers());
+    if (generation !== getStoreGeneration()) return;
     if (settings.store.trackFriends) {
         for (const id of RelationshipStore.getFriendIDs()) ids.add(id);
     }
     for (const id of ids) {
+        if (generation !== getStoreGeneration()) return;
         if (self && id === self.id) continue;
         const user = UserStore.getUser(id);
         if (!user?.avatar) continue;
@@ -165,13 +174,19 @@ export async function fillHistoryGaps(): Promise<void> {
             continue;
         }
         await recordUserAvatar(user);
+        if (generation !== getStoreGeneration()) return;
         await new Promise(r => setTimeout(r, GAP_FILL_STAGGER_MS));
     }
 }
 
 export async function resetAndResync(): Promise<void> {
     const self = UserStore.getCurrentUser();
+    const requestedGeneration = getStoreGeneration();
     await resetAllHistory();
+    const generation = getStoreGeneration();
+    // resetAllHistory advances exactly once. Any further advance means a stop,
+    // restart or newer reset superseded this operation while it was deleting.
+    if (generation !== requestedGeneration + 1) return;
     // The attempt ledger outlives a reset: without clearing it, the same
     // user+hash would be silently skipped for up to AVATAR_ATTEMPT_TTL_MS
     // right after the history it guarded was erased. resetAllHistory cannot
@@ -183,7 +198,9 @@ export async function resetAndResync(): Promise<void> {
     if (settings.store.trackSelf && self) {
         // resetAllHistory also cleared the tracked set — restore self.
         await setTracked(self.id, true);
+        if (generation !== getStoreGeneration()) return;
         const added = await pullRecentFromServer();
+        if (generation !== getStoreGeneration()) return;
         void purgeInvalidRecords(self.id);
         if (added) showToast({ text: `AvatarHistory: ${added} recent avatar(s) restored`, variant: "success" });
     }
@@ -193,8 +210,10 @@ export async function resetAndResync(): Promise<void> {
  *  (rate limited; BackgroundSync.pause() already invoked). */
 export async function checkUserOnServer(userId: string): Promise<boolean> {
     if (!shouldTrack(userId)) return false;
+    const generation = getStoreGeneration();
     try {
         const res: any = await RestAPI.get({ url: Constants.Endpoints.USER(userId) });
+        if (generation !== getStoreGeneration()) return false;
         if (res?.status === 429) return onRateLimited(res);
 
         const user = res?.body ?? res;
@@ -217,6 +236,7 @@ export async function checkUserOnServer(userId: string): Promise<boolean> {
         // with them, so a 429 lands here and not on the branch above — both paths
         // must handle it, or every remaining user earns a 429 of its own.
         const err = e as { status?: number; body?: { retry_after?: number; } } | undefined;
+        if (generation !== getStoreGeneration()) return false;
         if (err?.status === 429) return onRateLimited(err);
         // Re-throw: the caller (BackgroundSync) logs and counts it. Swallowing it
         // here made `Sweep done` report `0 error(s)` for a batch that had failed
