@@ -128,6 +128,9 @@ const trackedSet = new Set(state.tracked);
 function logInfo(message) {
     try { phoenix.log.info(message); } catch { /* noop */ }
 }
+function logDebug(message) {
+    try { phoenix.log.debug(message); } catch { /* noop */ }
+}
 function logWarn(message, err) {
     try { phoenix.log.warn(err ? `${message}: ${err}` : message); } catch { /* noop */ }
 }
@@ -377,13 +380,23 @@ async function ensureSelf() {
         }
     } catch { /* noop */ }
     try {
+        if (phoenix.discord && typeof phoenix.discord.me === "function") {
+            const me = await phoenix.discord.me();
+            if (me && typeof me.id === "string" && USER_ID_RE.test(me.id)) {
+                selfId = me.id;
+                recordFromUser(me);
+                return selfId;
+            }
+        }
+    } catch { /* noop */ }
+    try {
         const me = await apiGet("/users/@me");
         if (me && typeof me.id === "string" && USER_ID_RE.test(me.id)) {
             selfId = me.id;
             recordFromUser(me);
         }
     } catch (err) {
-        logWarn("Failed to read current user", err);
+        logDebug("Current user is not available yet: " + err);
     }
     return selfId;
 }
@@ -444,12 +457,28 @@ async function pullRecentFromServer() {
         const list = Array.isArray(data) ? data : data && Array.isArray(data.avatars) ? data.avatars : null;
         if (!list) return 0;
         let added = 0;
-        for (const item of list) {
+        // The first recent entry is the current avatar; the rest are older and
+        // must sort below it, not above it with a fresh Date.now() timestamp.
+        const newestTs = state.users[me]?.records[0]?.timestamp ?? Date.now();
+        let olderTs = Math.max(MIN_TIMESTAMP_MS, Math.min(Date.now(), newestTs) - 1);
+        for (let i = 0; i < list.length; i++) {
+            const item = list[i];
             if (!item || typeof item !== "object") continue;
             const hash = item.storage_hash ?? item.hash;
             if (typeof hash !== "string" || !HASH_RE.test(hash)) continue;
             const avatarId = typeof item.id === "string" && AVATAR_ID_RE.test(item.id) ? item.id : undefined;
-            if (recordSeen(me, hash, avatarId)) added++;
+            const existing = state.users[me]?.records.find(r => sameHash(r.hash, hash));
+            if (existing) {
+                if (avatarId && existing.avatarId !== avatarId) {
+                    existing.avatarId = avatarId;
+                    markDirty();
+                    updateProfileView(me);
+                }
+                continue;
+            }
+            const timestamp = i === 0 ? Date.now() : olderTs;
+            if (i !== 0) olderTs = Math.max(MIN_TIMESTAMP_MS, olderTs - 1);
+            if (recordSeen(me, hash, avatarId, timestamp)) added++;
         }
         if (added) setLastSeen(me);
         return added;
@@ -703,6 +732,13 @@ function watchGateway(name, handler) {
 }
 
 function registerGateway() {
+    watchGateway("ready", payload => {
+        const user = payload?.user;
+        if (user && typeof user.id === "string" && USER_ID_RE.test(user.id)) {
+            selfId = user.id;
+            recordFromUser(user);
+        }
+    });
     watchGateway("userUpdate", payload => {
         const user = payload?.user ?? payload;
         if (user && typeof user.id === "string" && USER_ID_RE.test(user.id)) {
@@ -715,6 +751,11 @@ function registerGateway() {
     });
     watchGateway("guildMemberUpdate", payload => {
         recordFromUser(payload?.user ?? payload?.member?.user);
+    });
+    watchGateway("guildMembersChunk", payload => {
+        const members = Array.isArray(payload?.members) ? payload.members : null;
+        if (!members) return;
+        for (const member of members) recordFromUser(member?.user ?? member);
     });
     for (const name of ["presenceUpdate", "presenceUpdates"]) {
         watchGateway(name, payload => {
@@ -758,7 +799,11 @@ async function flushLoop() {
 }
 
 async function bootstrap() {
-    await ensureSelf();
+    // At launch Phoenix can still be before its first API request; walk to
+    // READY/first request instead of waiting a full poll interval.
+    for (let attempt = 0; attempt < 8 && !stopped && !await ensureSelf(); attempt++) {
+        await phoenix.sleep(1000);
+    }
     await refreshFriends(true);
     if (settings.trackSelf) await pullRecentFromServer();
     if (settings.pollTracked) await sweep();
