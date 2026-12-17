@@ -29,6 +29,14 @@ images are loaded from `cdn.discordapp.com`, which Sunbird allows without the
   (`/users/@me/avatars`), reset-all, and profile history UI via
   `phoenix.ui.addProfileTab` (a native profile tab on phones, a message-menu
   page for the author on Desktop Phoenix) + `phoenix.ui.addMenuAction`.
+- **Lightbox + rail**: the profile history tab has an "Open lightbox" viewer
+  (selected record shown large with Previous/Next/Copy/Delete/Close actions)
+  and a clickable rail of thumbnail entries below it. On Desktop Phoenix the
+  same viewer is also mirrored into `phoenix.ui.addUserPanel` (image, progress
+  `1/N`, Previous/Next/Copy/Close buttons) because Desktop's page/profile
+  renderer draws only text and buttons; on mobile `ProfileBlock` renders the
+  actual avatar/image thumbnails. A "Open my avatar lightbox" settings button
+  opens your own viewer directly.
 - Same storage/export record shape as the Equicord plugin (`version: 1`,
   `users: { [userId]: { records, lastSeenAt } }`, `tracked` user IDs).
   **Copy all history (JSON)** writes an Equicord-compatible export to the
@@ -48,8 +56,10 @@ filesystem, so this port deliberately does **not**:
   URL);
 - observe DOM/resource-timing requests (there is no DOM/Performance API in
   QuickJS); it relies on gateway + REST instead;
-- show a full-screen lightbox/thumbnail rail; entries are rendered as profile
-  blocks with Copy URL / Delete actions.
+- render a fullscreen overlay on Desktop Phoenix: Sunbird's desktop
+  `PageSection`/`ProfileBlock` renderer has no image section, so desktop uses
+  the `addUserPanel` image/progress viewer and text/button lists, while mobile
+  renders the profile tab's avatar/image blocks directly.
 
 When Sunbird gains binary fetch/filesystem support, these can be added without
 changing the stored history format.

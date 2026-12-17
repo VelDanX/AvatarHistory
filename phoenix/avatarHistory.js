@@ -86,6 +86,19 @@ const settings = phoenix.settings.define({
                 .catch(() => phoenix.ui.toast("AvatarHistory: failed to sync recent avatars"));
         },
     },
+    openLightbox: {
+        type: "button",
+        title: "Open my avatar lightbox",
+        onPress() {
+            ensureSelf().then(id => {
+                if (!id) {
+                    toast("AvatarHistory: current user is not ready yet");
+                    return;
+                }
+                openViewer(id, 0);
+            }).catch(() => toast("AvatarHistory: failed to open lightbox"));
+        },
+    },
     exportJson: {
         type: "button",
         title: "Copy all history (JSON)",
@@ -117,10 +130,14 @@ let dirty = false;
 let reschedulePoll = false;
 let selfId = null;
 let profileTab = null;
+let historyPanel = null;
+let historyPanelUser = null;
 let friendsFetchedAt = 0;
 const friendIds = new Set();
 const menuRemovers = [];
 const uiRemovers = [];
+/** Selected lightbox record per user (hash identity, like the Equicord plugin). */
+const viewers = new Map();
 
 const state = loadState();
 const trackedSet = new Set(state.tracked);
@@ -229,6 +246,24 @@ function ensureEntry(userId) {
 
 function updateProfileView(userId) {
     try { profileTab?.update?.(userId); } catch { /* noop */ }
+    updateHistoryPanel();
+}
+
+function copyText(text, okMessage, failMessage) {
+    try {
+        phoenix.ui.copy(text);
+        toast(okMessage);
+    } catch {
+        toast(failMessage);
+    }
+}
+
+function avatarUrl(userId, rec, size = 256) {
+    const ext = rec.format === "gif" ? "gif" : rec.format === "webp" ? "webp" : "png";
+    const base = rec.avatarId
+        ? `https://cdn.discordapp.com/avatars/${userId}/archived/${rec.avatarId}/${rec.hash}`
+        : `https://cdn.discordapp.com/avatars/${userId}/${rec.hash}`;
+    return `${base}.${ext}?size=${size}`;
 }
 
 function recordSeen(userId, hash, avatarId, timestamp = Date.now()) {
@@ -319,14 +354,6 @@ function setTracked(userId, on) {
     markDirty();
 }
 
-function avatarUrl(userId, rec, size = 256) {
-    const ext = rec.format === "gif" ? "gif" : rec.format === "webp" ? "webp" : "png";
-    const base = rec.avatarId
-        ? `https://cdn.discordapp.com/avatars/${userId}/archived/${rec.avatarId}/${rec.hash}`
-        : `https://cdn.discordapp.com/avatars/${userId}/${rec.hash}`;
-    return `${base}.${ext}?size=${size}`;
-}
-
 function formatDate(timestamp) {
     try {
         return new Date(timestamp).toLocaleString("en-US", {
@@ -341,13 +368,116 @@ function formatDate(timestamp) {
     }
 }
 
+function viewerState(userId) {
+    const recs = state.users[userId]?.records ?? [];
+    const hash = viewers.get(userId);
+    const index = hash ? recs.findIndex(r => sameHash(r.hash, hash)) : -1;
+    return { recs, hash, index, rec: index >= 0 ? recs[index] : null };
+}
+
+function updateHistoryPanel() {
+    const ui = phoenix.ui;
+    if (!ui || typeof ui.addUserPanel !== "function") return;
+    if (!historyPanelUser || !viewers.has(historyPanelUser)) {
+        try { historyPanel?.update?.(null); } catch { /* noop */ }
+        historyPanelUser = null;
+        return;
+    }
+    const userId = historyPanelUser;
+    const { recs, index, rec } = viewerState(userId);
+    if (index < 0 || !rec) {
+        try { historyPanel?.update?.(null); } catch { /* noop */ }
+        return;
+    }
+    const url = avatarUrl(userId, rec, 256);
+    const panel = {
+        image: url,
+        title: `Avatar history ${index + 1}/${recs.length}`,
+        subtitle: `${formatDate(rec.timestamp)} · ${rec.hash.slice(0, 12)}`,
+        progress: {
+            value: (index + 1) / recs.length,
+            start: String(index + 1),
+            end: String(recs.length),
+        },
+        buttons: [
+            { label: "Previous", onPress() { stepViewer(userId, -1); } },
+            { label: "Next", onPress() { stepViewer(userId, 1); } },
+            {
+                label: "Copy URL",
+                onPress() {
+                    copyText(avatarUrl(userId, rec, 1024), "Avatar URL copied", "Failed to copy avatar URL");
+                },
+            },
+            { label: "Close", onPress() { closeViewer(userId); } },
+        ],
+    };
+    try {
+        if (historyPanel) historyPanel.update(panel);
+        else historyPanel = ui.addUserPanel(panel);
+    } catch (err) {
+        logDebug("User panel update failed: " + err);
+    }
+}
+
+function openViewer(userId, target) {
+    const recs = state.users[userId]?.records ?? [];
+    if (!recs.length) {
+        toast("No avatars recorded yet");
+        return;
+    }
+    let rec = null;
+    if (typeof target === "number") {
+        const n = recs.length;
+        rec = recs[((target % n) + n) % n];
+    } else if (typeof target === "string") {
+        rec = recs.find(r => sameHash(r.hash, target)) ?? recs[0];
+    } else {
+        rec = recs[0];
+    }
+    if (!rec) return;
+    viewers.set(userId, rec.hash);
+    historyPanelUser = userId;
+    updateProfileView(userId);
+}
+
+function stepViewer(userId, delta) {
+    const { recs, index } = viewerState(userId);
+    if (!recs.length) {
+        closeViewer(userId);
+        return;
+    }
+    const current = index < 0 ? 0 : index;
+    openViewer(userId, (current + delta + recs.length) % recs.length);
+}
+
+function closeViewer(userId) {
+    viewers.delete(userId);
+    if (historyPanelUser === userId) {
+        historyPanelUser = null;
+        try { historyPanel?.update?.(null); } catch { /* noop */ }
+    }
+    updateProfileView(userId);
+}
+
 function deleteRecord(userId, hash) {
     const entry = state.users[userId];
     if (!entry) return;
+    const before = viewerState(userId);
+    const wasViewed = viewers.has(userId) && sameHash(viewers.get(userId), hash);
     const next = entry.records.filter(r => !sameHash(r.hash, hash));
     if (next.length === entry.records.length) return;
     if (next.length) entry.records = next;
     else delete state.users[userId];
+    if (wasViewed) {
+        if (next.length) viewers.set(userId, next[Math.min(before.index, next.length - 1)].hash);
+        else {
+            viewers.delete(userId);
+            if (historyPanelUser === userId) {
+                historyPanelUser = null;
+                try { historyPanel?.update?.(null); } catch { /* noop */ }
+            }
+        }
+    }
     markDirty();
     updateProfileView(userId);
     toast("Avatar deleted");
@@ -579,6 +709,20 @@ function isSelfMenu(ctx, id) {
 function registerUi() {
     registerMenuAction({
         target: "user",
+        label: "Open avatar history",
+        priority: 21,
+        visible(ctx) { return userIdFromMenu(ctx) != null; },
+        onPress(ctx) {
+            const id = userIdFromMenu(ctx);
+            if (!id) return;
+            openViewer(id, 0);
+            if (phoenix.platform !== "desktop") {
+                toast("AvatarHistory: open the Avatar history tab in this profile");
+            }
+        },
+    });
+    registerMenuAction({
+        target: "user",
         label: "Remember current avatar",
         priority: 20,
         visible(ctx) { return userIdFromMenu(ctx) != null; },
@@ -657,6 +801,9 @@ function registerUi() {
                 for (const key of Object.keys(state.users)) delete state.users[key];
                 trackedSet.clear();
                 state.tracked = [];
+                viewers.clear();
+                historyPanelUser = null;
+                try { historyPanel?.update?.(null); } catch { /* noop */ }
                 markDirty();
                 try { profileTab?.update?.(); } catch { /* noop */ }
                 toast("AvatarHistory: history cleared");
@@ -673,8 +820,7 @@ function registerUi() {
                 if (!userId || !USER_ID_RE.test(userId)) {
                     return [{ type: "text", text: "No user selected." }];
                 }
-                const entry = state.users[userId];
-                const recs = entry?.records ?? [];
+                const { recs, index, rec: selected } = viewerState(userId);
                 if (!recs.length) {
                     return [{ type: "text", title: "Avatar history", text: "No avatars recorded yet." }];
                 }
@@ -683,22 +829,70 @@ function registerUi() {
                     title: "Avatar history",
                     text: `${recs.length} avatar${recs.length === 1 ? "" : "s"} recorded`,
                 }];
-                for (const rec of recs) {
-                    const url = avatarUrl(userId, rec);
+
+                // Lightbox: the selected record shown large (mobile renders the
+                // entry avatar/images; desktop renders the same data as text
+                // plus working Previous/Next/Copy/Delete/Close buttons).
+                if (selected) {
+                    const large = avatarUrl(userId, selected, 1024);
                     blocks.push({
                         type: "entry",
-                        avatar: avatarUrl(userId, rec, 128),
-                        title: formatDate(rec.timestamp),
-                        subtitle: `${rec.hash}${rec.avatarId ? " · archived" : ""}`,
-                        text: rec.format.toUpperCase(),
+                        avatar: avatarUrl(userId, selected, 512),
+                        images: [large],
+                        title: `${index + 1} / ${recs.length} · ${formatDate(selected.timestamp)}`,
+                        subtitle: `${selected.hash}${selected.avatarId ? " · archived" : ""}`,
+                        text: selected.format.toUpperCase(),
                         actions: [
+                            { label: "Previous", onPress() { stepViewer(userId, -1); } },
+                            { label: "Next", onPress() { stepViewer(userId, 1); } },
                             {
                                 label: "Copy URL",
                                 onPress() {
-                                    try {
-                                        phoenix.ui.copy(url);
-                                        toast("Avatar URL copied");
-                                    } catch { toast("Failed to copy avatar URL"); }
+                                    copyText(large, "Avatar URL copied", "Failed to copy avatar URL");
+                                },
+                            },
+                            {
+                                label: "Delete",
+                                danger: true,
+                                onPress() { confirmDeleteRecord(userId, selected.hash); },
+                            },
+                            { label: "Close", onPress() { closeViewer(userId); } },
+                        ],
+                    });
+                } else {
+                    blocks.push({
+                        type: "buttons",
+                        buttons: [
+                            { label: "Open lightbox", primary: true, onPress() { openViewer(userId, 0); } },
+                        ],
+                    });
+                }
+
+                // Rail: one selectable thumbnail/card per record.
+                blocks.push({
+                    type: "text",
+                    title: "Rail",
+                    text: `${recs.length} thumbnail${recs.length === 1 ? "" : "s"}`,
+                });
+                for (let i = 0; i < recs.length; i++) {
+                    const rec = recs[i];
+                    const url = avatarUrl(userId, rec, 256);
+                    const active = selected != null && sameHash(rec.hash, selected.hash);
+                    blocks.push({
+                        type: "entry",
+                        avatar: avatarUrl(userId, rec, 128),
+                        title: `${i + 1}. ${formatDate(rec.timestamp)}`,
+                        subtitle: `${rec.hash}${rec.avatarId ? " · archived" : ""}`,
+                        text: active ? `● selected · ${rec.format.toUpperCase()}` : rec.format.toUpperCase(),
+                        actions: [
+                            {
+                                label: active ? "Viewing" : "Open",
+                                onPress() { openViewer(userId, i); },
+                            },
+                            {
+                                label: "Copy URL",
+                                onPress() {
+                                    copyText(avatarUrl(userId, rec, 1024), "Avatar URL copied", "Failed to copy avatar URL");
                                 },
                             },
                             {
