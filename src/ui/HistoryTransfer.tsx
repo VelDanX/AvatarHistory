@@ -4,14 +4,72 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { useSettings } from "@api/Settings";
 import { classNameFactory } from "@utils/css";
-import { useRef, useState } from "@webpack/common";
+import { useEffect, useReducer, useRef, useState } from "@webpack/common";
 
+import { cachedBlobBytes, cachedBlobCount, cachedObjectUrlCount, history, subscribeBlobCache, subscribeHistory } from "../store";
 import { exportHistoryFile, importHistoryFile } from "./lightbox/actions";
 
 const cl = classNameFactory("vc-avh-");
 
 type Busy = "export" | "import" | null;
+
+const STORAGE_SETTING_PATHS = [
+    "plugins.AvatarHistory.cacheBudgetMegabytes",
+    "plugins.AvatarHistory.downloadConcurrency",
+    "plugins.AvatarHistory.objectUrlCacheLimit",
+] satisfies NonNullable<Parameters<typeof useSettings>[0]>;
+
+function formatMb(bytes: number): string {
+    return (bytes / (1024 * 1024)).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1);
+}
+
+function StorageOverview() {
+    const store = useSettings(STORAGE_SETTING_PATHS);
+    const [, force] = useReducer(x => x + 1, 0);
+
+    useEffect(() => {
+        const unsubscribeHistory = subscribeHistory(force);
+        const unsubscribeCache = subscribeBlobCache(force);
+        return () => {
+            unsubscribeHistory();
+            unsubscribeCache();
+        };
+    }, []);
+
+    const users = Object.keys(history).length;
+    let records = 0;
+    for (const entry of Object.values(history)) records += entry.records.length;
+
+    const copies = cachedBlobCount();
+    const used = cachedBlobBytes();
+    const objectUrls = cachedObjectUrlCount();
+    const budgetMb = Number(store.plugins.AvatarHistory.cacheBudgetMegabytes);
+    const objectUrlLimit = Number(store.plugins.AvatarHistory.objectUrlCacheLimit);
+    const budget = budgetMb * 1024 * 1024;
+    const overBudget = Number.isFinite(budget) && budget > 0 && used > budget;
+
+    return (
+        <div
+            className={cl("storage")}
+            title="Local image copies are bounded by the cache budget. History records themselves are never removed by this limit."
+        >
+            <span className={cl("storage-line")}>
+                History: <strong>{records}</strong> avatar{records === 1 ? "" : "s"} for <strong>{users}</strong> user{users === 1 ? "" : "s"}
+            </span>
+            <span className={cl("storage-line", overBudget && "storage-over")}>
+                Local copies: <strong>{copies}</strong> · {formatMb(used)} MB
+                {Number.isFinite(budgetMb) && budgetMb > 0 ? ` of ${budgetMb} MB budget` : ""}
+                {overBudget ? " — over budget, new copies are skipped" : ""}
+            </span>
+            <span className={cl("storage-line")}>
+                Object URLs: <strong>{objectUrls}</strong>
+                {Number.isFinite(objectUrlLimit) && objectUrlLimit > 0 ? ` of ${objectUrlLimit} cached` : ""}
+            </span>
+        </div>
+    );
+}
 
 /** Settings block for moving the whole history out of and into the client. */
 export function HistoryTransfer() {
@@ -32,7 +90,7 @@ export function HistoryTransfer() {
         const file = e.currentTarget.files?.[0];
         // Cleared in the same pass, so picking the very same file twice imports it twice.
         e.currentTarget.value = "";
-        if (!file) return;
+        if (!file || busy) return;
         setBusy("import");
         try {
             await importHistoryFile(file);
@@ -66,6 +124,7 @@ export function HistoryTransfer() {
                 className={cl("transfer-input")}
                 onChange={e => void onPicked(e)}
             />
+            <StorageOverview />
         </div>
     );
 }

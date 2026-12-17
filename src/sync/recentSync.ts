@@ -7,13 +7,15 @@
 import { Logger } from "@utils/Logger";
 import { RestAPI, showToast, UserStore } from "@webpack/common";
 
+import { settings } from "../settings";
 import { fetchAvatarBlob, getHistory, sameHash } from "../store";
 import { purgeInvalidRecords } from "./cdn";
-import { getFoundCount, isSniffingEnabled, recordHash, sweepResourceTiming } from "./sniffer";
+import { clearSeenAvatars, getFoundCount, isSniffingEnabled, recordHash, sweepResourceTiming } from "./sniffer";
 
 const log = new Logger("AvatarHistory");
 
 const HASH_RE = /^(a_)?[0-9a-f]{32}$/i;
+const AVATAR_ID_RE = /^\d{15,21}$/;
 
 function selfId(): string | null {
     return UserStore.getCurrentUser()?.id ?? null;
@@ -40,7 +42,7 @@ function parseRecentList(body: unknown): Array<{ avatarId?: string; hash: string
             const obj = entry as Record<string, unknown>;
             const sh = obj.storage_hash;
             if (typeof sh === "string" && HASH_RE.test(sh)) {
-                add(sh, typeof obj.id === "string" ? obj.id : undefined);
+                add(sh, typeof obj.id === "string" && AVATAR_ID_RE.test(obj.id) ? obj.id : undefined);
             }
         }
         return out;
@@ -55,7 +57,7 @@ function parseRecentList(body: unknown): Array<{ avatarId?: string; hash: string
         const obj = v as Record<string, unknown>;
         const sh = obj.storage_hash;
         if (typeof sh === "string" && HASH_RE.test(sh)) {
-            add(sh, typeof obj.id === "string" ? obj.id : undefined);
+            add(sh, typeof obj.id === "string" && AVATAR_ID_RE.test(obj.id) ? obj.id : undefined);
         }
         for (const child of Object.values(v)) walk(child);
     };
@@ -65,7 +67,7 @@ function parseRecentList(body: unknown): Array<{ avatarId?: string; hash: string
 
 export async function pullRecentFromServer(): Promise<number> {
     const userId = selfId();
-    if (!userId || !isSniffingEnabled()) return 0;
+    if (!userId || !settings.store.trackSelf || !isSniffingEnabled()) return 0;
     const before = getFoundCount();
     try {
         const data: any = await RestAPI.get({ url: "/users/@me/avatars" });
@@ -73,6 +75,11 @@ export async function pullRecentFromServer(): Promise<number> {
         const recents = parseRecentList(body);
         const recs = getHistory(userId);
 
+        // The newest archive entry is the current avatar. If it carries a
+        // different hash than the live avatar (Discord serves the current
+        // avatar under a canonical and a smaller spec hash) and the live one is
+        // already recorded, the archived variant is just a twin of the current
+        // avatar — don't add it as a second, visually identical entry.
         const liveHash = UserStore.getCurrentUser()?.avatar?.toLowerCase() ?? null;
         for (let i = 0; i < recents.length; i++) {
             const { hash, avatarId } = recents[i];
@@ -91,9 +98,17 @@ export async function pullRecentFromServer(): Promise<number> {
 
 export async function syncRecentNow(): Promise<number> {
     const userId = selfId();
+    if (!settings.store.trackSelf) {
+        showToast({ text: "Self tracking is disabled", variant: "default" });
+        return 0;
+    }
+    if (!isSniffingEnabled()) {
+        showToast({ text: "Avatar tracking is disabled", variant: "default" });
+        return 0;
+    }
     sweepResourceTiming();
     const added = await pullRecentFromServer();
-    const removed = userId ? await purgeInvalidRecords(userId) : 0;
+    const removed = userId ? await purgeInvalidRecords(userId, undefined, rec => clearSeenAvatars(userId, rec.hash)) : 0;
     const parts = [
         added > 0 ? `${added} new avatar(s)` : "",
         removed > 0 ? `${removed} invalid(s) removed` : "",

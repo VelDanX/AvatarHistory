@@ -49,3 +49,17 @@ export const blobKeyFor = (userId: string, hash: string) => `${BLOB_KEY_PREFIX}$
  *  strings are not normalized anywhere, so `===` could treat a casing
  *  difference as a brand new avatar and record it twice. */
 export const sameHash = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** Fresh record for a live `user.avatar` string (or the current avatar on demand). */
+export function buildAvatarRecord(avatar: string, avatarId?: string): AvatarRecord {
+    return {
+        hash: avatar.toLowerCase(),
+        ...(avatarId ? { avatarId } : {}),
+        timestamp: Date.now(),
+        format: avatar.startsWith("a_") ? "gif" : "png",
+        size: 0,
+        hasBlob: false,
+        width: 0,
+        height: 0,
+    };
+}

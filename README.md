@@ -23,7 +23,7 @@ Vencord / Equicord userplugin that passively records avatar changes and lets you
 - Syncs the whole list of your own previous avatars that Discord keeps server-side (`/users/@me/avatars`) — at startup or on demand from the context menu
 - Profile section with a 4-avatar preview; click opens the fullscreen viewer
 - Lightbox: navigate, download, copy URL, delete, "remember current avatar", and set one of your saved avatars as your profile picture (toolbar button or image right-click menu; animated ones need Nitro)
-- Local copies (blobs, ≤ 10 MB each) are saved the moment an avatar is seen and stay viewable without a network connection, even after the CDN drops it; older entries without a copy are repaired when you open the profile
+- Local copies (blobs, ≤ 10 MB each, within a configurable total cache budget) are saved the moment an avatar is seen and stay viewable without a network connection, even after the CDN drops it; older entries without a copy are repaired when you open the profile. The settings block shows current history/copy usage and stops adding new copies once the budget is reached; history records themselves are never removed by it
 - Export / import history as JSON from the plugin settings (image data is embedded for entries that have a local copy)
 - Auto-purge of your own records that no longer resolve on the CDN (at startup and on manual sync)
 
@@ -62,13 +62,16 @@ Vencord / Equicord userplugin that passively records avatar changes and lets you
 | Setting | Default | Description |
 | ------- | ------- | ----------- |
 | trackedOverview | — | Live overview of tracked users: count, list with source badges, copyable user IDs, per-user remove buttons |
-| transfer | — | **Export all history (JSON)** and **Import (JSON)**: the whole history of every tracked user, one file. Local image copies are embedded on export and restored on import |
+| transfer | — | **Export all history (JSON)** and **Import (JSON)**: the whole history of every tracked user, one file. Local image copies are embedded on export and restored on import (only embedded `data:image/*` payloads, bounded file/record counts). Also shows history/copy/object-URL usage against the configured limits |
+| cacheBudgetMegabytes | 512 | Total storage budget for local avatar copies, in MB (32–4096). When reached, new copies are skipped; existing copies and all history records stay |
+| downloadConcurrency | 3 | Maximum simultaneous avatar image downloads (1–8). Lower is gentler on network/CPU; higher fills a large history faster |
+| objectUrlCacheLimit | 64 | How many recently viewed images stay ready as in-memory object URLs (8–512). Visible thumbnails are kept regardless; closing the viewer releases them for eviction |
 | trackSelf | ✔ | Track your own avatar changes |
 | trackFriends | ✘ | Auto-track avatar changes of all your friends |
 | pollTracked | ✔ | Periodically re-check tracked users' avatars in the background. If disabled, avatars of other tracked users only update when you view their profile |
 | gatewaySync | ✔ | Also read avatars off Discord's gateway stream (`USER_UPDATE`, `GUILD_MEMBER_UPDATE`, `MESSAGE_CREATE`, `PRESENCE_UPDATES`): changes of tracked users are caught in the background, even for profiles you never open and messages you never scroll to. With this on, the Auto poll interval becomes a floor of 5 minutes — the sweep is a safety net for what events miss, not the primary source. With it off, none of these four events are read: the sweep, avatars the client renders, and your own avatar changes (trackSelf) are what remains |
 | pollIntervalMode | Auto | Interval mode: **Auto** tunes the re-check interval to the number of tracked users (30 s – 30 min, or 5 min – 30 min with gatewaySync on); **Manual** shows a seconds input pre-filled with the interval Auto currently picks |
-| pollIntervalSeconds | 30 s (Manual only) | Fixed re-check interval in seconds — only shown when the mode is set to Manual. Auto never overwrites it; it is yours |
+| pollIntervalSeconds | 30 s (Manual only) | Fixed re-check interval in seconds (30–1800) — only shown when the mode is set to Manual. Auto never overwrites it; it is yours |
 
 The settings screen — toggles for tracking, a live overview of tracked users (avatars, names, source badges, copyable user IDs, per-user remove buttons), export / import of the whole history as JSON, and the poll interval mode:
 
@@ -109,6 +112,13 @@ Then follow the [official Vencord custom plugins guide](https://docs.vencord.dev
 - GitHub: <https://github.com/VelDanX/AvatarHistory>
 - Codeberg: <https://codeberg.org/VelDanX/AvatarHistory>
 
+## Discord Phoenix (Sunbird)
+
+A standalone Sunbird port for Discord Phoenix (the native Rust client) lives in
+[`phoenix/avatarHistory.js`](phoenix/avatarHistory.js); see
+[`phoenix/README.md`](phoenix/README.md) for install steps and differences
+(metadata history + profile/menu UI; no local blobs or set-as-avatar yet).
+
 ## Data storage
 
 All data stays local (IndexedDB via Vencord's DataStore). Nothing is synced to the cloud.
@@ -117,9 +127,11 @@ All data stays local (IndexedDB via Vencord's DataStore). Nothing is synced to t
 | --- | ------- |
 | `vc-avh-history` | Per-user entry: the avatar records (hash, timestamp, format, dimensions) plus `lastSeenAt` — when this user's current avatar was last confirmed. That watermark is what orders the background sweep |
 | `vc-avh-tracked` | Manually tracked user IDs |
-| `vc-avh-blob:<userId>:<hash>` | Local image copy as a Blob (≤ 10 MB per copy) |
+| `vc-avh-blob:<userId>:<hash>` | Local image copy as a Blob (≤ 10 MB per copy, bounded by the total cache budget) |
 
 Older stores are migrated on first start (the flat record map and the intermediate `{version, users}` shape are both accepted), then rewritten once in the current format.
+
+JSON import accepts only embedded `data:image/{png,gif,webp}` payloads and ignores unknown fields, future timestamps and unsafe avatar IDs. Limits: 256 MB file, 100,000 records and 10,000 users; arbitrary URLs are never fetched.
 
 ## License
 
@@ -144,11 +156,12 @@ avatarHistory/
 │   │   ├── index.ts                # Barrel: re-exports storage, the plugin's single import point
 │   │   ├── types.ts                # DataStore keys and types (AvatarRecord, UserHistory, sameHash)
 │   │   ├── history.ts              # History + lastSeenAt, store migration, tracked users, subscriptions, hooks
-│   │   ├── blobs.ts                # Local copies: download, object URL, data URL, 10 MB limit per copy
+│   │   ├── blobs.ts                # Local copies: paced download, object URL, data URL, per-copy and total cache budgets
 │   │   └── transfer.ts             # History export / import to JSON
 │   │
 │   ├── sync/                       # Syncing with Discord and the CDN
 │   │   ├── sniffer.ts              # Interception of rendered avatars (resource timing + <img>)
+│   │   ├── ownRequests.ts          # Ledger of CDN requests made by the plugin, excluded from passive sniffing
 │   │   ├── recentSync.ts           # Your own past avatars from the server (/users/@me/avatars) + manual sync
 │   │   ├── gateway.ts              # Avatars off the client's own gateway stream (FluxDispatcher, no socket of our own)
 │   │   ├── bgSync.ts               # Background re-check: intervals, stagger, backoff on 429 (queue by staleness)
@@ -204,7 +217,7 @@ refactor cannot break the rest of the plugin.
 - Синхронизация всего списка своих прошлых аватаров, которые хранит сервер Discord (`/users/@me/avatars`) — при старте или по запросу из контекстного меню
 - Секция в профиле с превью 4 аватаров; клик открывает полноэкранный просмотр
 - Лайтбокс: листание, скачивание, копия URL, удаление, «запомнить текущий аватар» и установка любого сохранённого своего аватара как аватар профиля (кнопка на панели или ПКМ по картинке; для анимированных нужен Nitro)
-- Локальные копии (blobs, ≤ 10 МБ каждый) сохраняются в момент, когда аватар увиден, и остаются доступными без подключения к сети даже после удаления аватара с CDN; старые записи без копии докачиваются при открытии профиля
+- Локальные копии (blobs, ≤ 10 МБ каждый, в пределах настраиваемого общего бюджета кэша) сохраняются в момент, когда аватар увиден, и остаются доступными без подключения к сети даже после удаления аватара с CDN; старые записи без копии докачиваются при открытии профиля. Блок настроек показывает текущее использование истории и копий и перестаёт добавлять новые копии при достижении бюджета; сами записи истории при этом не удаляются
 - Экспорт / импорт истории в JSON из настроек плагина (данные картинок встраиваются для записей, у которых есть локальная копия)
 - Автоочистка собственных записей, которых больше нет на CDN (при старте и при ручном синке)
 
@@ -243,13 +256,16 @@ refactor cannot break the rest of the plugin.
 | Настройка | По умолчанию | Описание |
 | --------- | ------------ | -------- |
 | trackedOverview | — | Живой обзор отслеживаемых: количество, список с бейджами источника, копируемые UserID, кнопки удаления каждого пользователя |
-| transfer | — | **Export all history (JSON)** и **Import (JSON)**: вся история всех отслеживаемых, одним файлом. Локальные копии картинок встраиваются при экспорте и восстанавливаются при импорте |
+| transfer | — | **Export all history (JSON)** и **Import (JSON)**: вся история всех отслеживаемых, одним файлом. Локальные копии картинок встраиваются при экспорте и восстанавливаются при импорте (только встроенные `data:image/*`, с ограничениями размера файла и числа записей). Также показывает записи, копии и object URL относительно настроенных лимитов |
+| cacheBudgetMegabytes | 512 | Общий бюджет хранения локальных копий аватаров, МБ (32–4096). При достижении новые копии не сохраняются; существующие копии и все записи истории остаются |
+| downloadConcurrency | 3 | Максимум одновременных загрузок изображений аватаров (1–8). Меньше — бережнее к сети и CPU; больше — быстрее наполняет большую историю |
+| objectUrlCacheLimit | 64 | Сколько недавно просмотренных изображений остаются готовыми как object URL в памяти (8–512). Видимые миниатюры сохраняются в любом случае; закрытие просмотрщика освобождает их для вытеснения |
 | trackSelf | ✔ | Отслеживать свой аватар |
 | trackFriends | ✘ | Автоотслеживание аватаров всех друзей |
 | pollTracked | ✔ | Периодически перепроверять аватарки отслеживаемых в фоне. Если выключено — аватарки других отслеживаемых обновляются только при просмотре их профиля |
 | gatewaySync | ✔ | Дополнительно читать аватарки из гейтвей-потока Discord (`USER_UPDATE`, `GUILD_MEMBER_UPDATE`, `MESSAGE_CREATE`, `PRESENCE_UPDATES`): смены аватарок отслеживаемых ловятся в фоне, даже для профилей, которые ты не открывал, и сообщений, до которых не прокрутил. С включённой настройкой автоинтервал получает флор в 5 минут — свип становится страховкой на то, что события пропустили, а не основным источником. При выключении эти события не читаются вообще — остаются свип, аватарки, которые клиент отрисовал, и смены своего аватара (trackSelf) |
 | pollIntervalMode | Auto | Режим интервала: **Auto** подстраивает интервал перепроверки под число отслеживаемых (30 с – 30 мин, а с gatewaySync — 5 мин – 30 мин); **Manual** показывает поле ввода секунд, подставленное с тем интервалом, который Auto выбирает сейчас |
-| pollIntervalSeconds | 30 с (только Manual) | Фиксированный интервал перепроверки в секундах — показывается только в режиме Manual. Auto его не перезаписывает, это ваше значение |
+| pollIntervalSeconds | 30 с (только Manual) | Фиксированный интервал перепроверки в секундах (30–1800) — показывается только в режиме Manual. Auto его не перезаписывает, это ваше значение |
 
 Экран настроек — тоглы отслеживания, живой обзор отслеживаемых (аватары, имена, бейджи источника, копируемые UserID, кнопки удаления каждого пользователя), экспорт / импорт всей истории в JSON и режим интервала проверки:
 
@@ -290,6 +306,13 @@ git clone https://codeberg.org/VelDanX/AvatarHistory src/userplugins/avatarHisto
 - GitHub: <https://github.com/VelDanX/AvatarHistory>
 - Codeberg: <https://codeberg.org/VelDanX/AvatarHistory>
 
+## Discord Phoenix (Sunbird)
+
+Отдельный порт под Sunbird для Discord Phoenix (нативный Rust-клиент) лежит в
+[`phoenix/avatarHistory.js`](phoenix/avatarHistory.js); подробности установки и
+отличий — в [`phoenix/README.md`](phoenix/README.md) (история метаданных + UI в
+профиле/меню; локальных копий картинок и установки аватара пока нет).
+
 ## Где хранятся данные
 
 Все данные хранятся локально (IndexedDB через DataStore Vencord). В облако ничего не синхронизируется.
@@ -298,9 +321,11 @@ git clone https://codeberg.org/VelDanX/AvatarHistory src/userplugins/avatarHisto
 | ---- | ---------- |
 | `vc-avh-history` | Запись пользователя: список аватаров (hash, timestamp, формат, размеры) плюс `lastSeenAt` — когда последний раз подтверждался текущий аватар этого юзера. Именно по этому знаку строится очередь фоновой проверки |
 | `vc-avh-tracked` | Вручную отслеживаемые ID |
-| `vc-avh-blob:<userId>:<hash>` | Локальная копия изображения как Blob (≤ 10 МБ на копию) |
+| `vc-avh-blob:<userId>:<hash>` | Локальная копия изображения как Blob (≤ 10 МБ на копию, ограничено общим бюджетом кэша) |
 
 Старые хранилища мигрируются при первом запуске (принимаются и плоская карта записей, и промежуточная форма `{version, users}`), после чего один раз переписываются в актуальном формате.
+
+Импорт JSON принимает только встроенные `data:image/{png,gif,webp}`, игнорирует неизвестные поля, будущие timestamp и небезопасные avatar ID. Лимиты: файл 256 МБ, 100 000 записей и 10 000 пользователей; произвольные URL никогда не загружаются.
 
 ## Лицензия
 
@@ -327,11 +352,12 @@ avatarHistory/
 │   │   ├── index.ts                # Barrel: переэкспорт storage, единственная точка импорта для плагина
 │   │   ├── types.ts                # Ключи DataStore и типы (AvatarRecord, UserHistory, sameHash)
 │   │   ├── history.ts              # История + lastSeenAt, миграция хранилища, отслеживаемые, подписки, хуки
-│   │   ├── blobs.ts                # Локальные копии: загрузка, object URL, data URL, лимит 10 МБ на копию
+│   │   ├── blobs.ts                # Локальные копии: загрузка с ограничением параллелизма, object URL, data URL, лимиты на копию и общий кэш
 │   │   └── transfer.ts             # Экспорт / импорт истории в JSON
 │   │
 │   ├── sync/                       # Синхронизация с Discord и CDN
 │   │   ├── sniffer.ts              # Перехват отрисованных аватаров (resource timing + <img>)
+│   │   ├── ownRequests.ts          # Журнал собственных CDN-запросов плагина, исключённых из пассивного перехвата
 │   │   ├── recentSync.ts           # Свои прошлые аватары с сервера (/users/@me/avatars) + ручной синк
 │   │   ├── gateway.ts              # Аватарки из гейтвей-потока самого клиента (FluxDispatcher, без своего сокета)
 │   │   ├── bgSync.ts               # Фоновая перепроверка: интервалы, stagger, backoff при 429 (очередь — по давности)

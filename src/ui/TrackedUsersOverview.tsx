@@ -8,21 +8,30 @@ import { useSettings } from "@api/Settings";
 import { CopyIcon, TrashIcon } from "@components/Icons";
 import { classNameFactory } from "@utils/css";
 import { copyWithToast } from "@utils/discord";
-import { FluxDispatcher, IconUtils, RelationshipStore, useEffect, useReducer,UserStore } from "@webpack/common";
+import { FluxDispatcher, IconUtils, RelationshipStore, showToast, useEffect, useLayoutEffect, useReducer, UserStore } from "@webpack/common";
 
 import { sweepTargetIds } from "../poll";
 import { settings } from "../settings";
 import { setTracked, subscribeTracked } from "../store";
+import { markOwnRequest } from "../sync/ownRequests";
 
 const cl = classNameFactory("vc-avh-");
+const SETTINGS_PATHS = ["plugins.AvatarHistory.*"] satisfies NonNullable<Parameters<typeof useSettings>[0]>;
 
 export function TrackedUsersOverview() {
-    useSettings(["plugins.AvatarHistory.*"]);
+    useSettings(SETTINGS_PATHS);
     const [, force] = useReducer(x => x + 1, 0);
 
     useEffect(() => {
         const unsubTracked = subscribeTracked(force);
-        const unsubFlux = (["RELATIONSHIP_ADD", "RELATIONSHIP_REMOVE", "RELATIONSHIP_UPDATE"] as const).map(ev => {
+        const unsubFlux = ([
+            "RELATIONSHIP_ADD",
+            "RELATIONSHIP_REMOVE",
+            "RELATIONSHIP_UPDATE",
+            "USER_UPDATE",
+            "CURRENT_USER_UPDATE",
+            "GUILD_MEMBER_UPDATE",
+        ] as const).map(ev => {
             const cb = () => force();
             FluxDispatcher.subscribe(ev, cb);
             return () => FluxDispatcher.unsubscribe(ev, cb);
@@ -44,9 +53,13 @@ export function TrackedUsersOverview() {
             : settings.store.trackFriends && RelationshipStore.isFriend(id)
                 ? "friend"
                 : "manual";
+        const avatarUrl = user
+            ? user.getAvatarURL(void 0, 64, true)
+            : IconUtils.getDefaultAvatarURL(id);
         return {
             id,
             user,
+            avatarUrl,
             source,
             name: user?.globalName ?? user?.username ?? "Unknown user",
             isSelf: source === "self",
@@ -54,6 +67,14 @@ export function TrackedUsersOverview() {
             isManual: source === "manual",
         };
     }).sort((a, b) => a.name.localeCompare(b.name));
+
+    // Mark these images as plugin requests before the browser records their
+    // resource entries; mark again only when the set of URLs changes.
+    const avatarKey = entries.map(entry => entry.avatarUrl).join("\n");
+    useLayoutEffect(() => {
+        if (!avatarKey) return;
+        for (const url of avatarKey.split("\n")) markOwnRequest(url);
+    }, [avatarKey]);
 
     return (
         <div className={cl("tracked-overview")}>
@@ -67,43 +88,51 @@ export function TrackedUsersOverview() {
                 </div>
             ) : (
                 <div className={cl("tracked-overview-list")}>
-                    {entries.map(entry => (
-                        <div className={cl("tracked-overview-row")} key={entry.id}>
-                            <img
-                                className={cl("tracked-overview-avatar")}
-                                src={entry.user
-                                    ? entry.user.getAvatarURL(void 0, 64, true)
-                                    : IconUtils.getDefaultAvatarURL(entry.id)}
-                                alt=""
-                            />
-                            <div className={cl("tracked-overview-main")}>
-                                <span className={cl("tracked-overview-name")}>{entry.name}</span>
-                                <button
-                                    type="button"
-                                    className={cl("tracked-overview-id")}
-                                    onClick={() => copyWithToast(entry.id, "User ID copied")}
-                                    title="Copy User ID"
-                                >
-                                    <CopyIcon width={11} height={11} />
-                                    {entry.id}
-                                </button>
+                    {entries.map(entry => {
+                        return (
+                            <div className={cl("tracked-overview-row")} key={entry.id}>
+                                <img
+                                    className={cl("tracked-overview-avatar")}
+                                    src={entry.avatarUrl}
+                                    alt=""
+                                />
+                                <div className={cl("tracked-overview-main")}>
+                                    <span className={cl("tracked-overview-name")}>{entry.name}</span>
+                                    <button
+                                        type="button"
+                                        className={cl("tracked-overview-id")}
+                                        onClick={() => {
+                                            void copyWithToast(entry.id, "User ID copied").catch(() => {
+                                                showToast({ text: "Failed to copy user ID", variant: "critical" });
+                                            });
+                                        }}
+                                        title="Copy User ID"
+                                    >
+                                        <CopyIcon width={11} height={11} />
+                                        {entry.id}
+                                    </button>
+                                </div>
+                                <span className={cl(`tracked-overview-source tracked-overview-source-${entry.source}`)}>
+                                    {entry.isSelf ? "you" : entry.isFriend ? "friend" : "manual"}
+                                </span>
+                                {entry.isManual && (
+                                    <button
+                                        type="button"
+                                        className={cl("tracked-overview-remove")}
+                                        onClick={() => {
+                                            void setTracked(entry.id, false).catch(() => {
+                                                showToast({ text: "Failed to update tracking", variant: "critical" });
+                                            });
+                                        }}
+                                        title="Remove from tracking"
+                                        aria-label="Remove from tracking"
+                                    >
+                                        <TrashIcon width={14} height={14} />
+                                    </button>
+                                )}
                             </div>
-                            <span className={cl(`tracked-overview-source tracked-overview-source-${entry.source}`)}>
-                                {entry.isSelf ? "you" : entry.isFriend ? "friend" : "manual"}
-                            </span>
-                            {entry.isManual && (
-                                <button
-                                    type="button"
-                                    className={cl("tracked-overview-remove")}
-                                    onClick={() => void setTracked(entry.id, false)}
-                                    title="Remove from tracking"
-                                    aria-label="Remove from tracking"
-                                >
-                                    <TrashIcon width={14} height={14} />
-                                </button>
-                            )}
-                        </div>
-                    ))}
+                        );
+                    })}
                 </div>
             )}
         </div>

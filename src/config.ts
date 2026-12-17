@@ -7,6 +7,29 @@
 /** Max size of a single cached avatar blob (per-avatar limit). */
 export const BLOB_BUDGET_BYTES = 10 * 1024 * 1024;
 
+/** Default total budget for locally cached avatar copies. */
+export const DEFAULT_BLOB_CACHE_BUDGET_MB = 512;
+export const MIN_BLOB_CACHE_BUDGET_MB = 32;
+export const MAX_BLOB_CACHE_BUDGET_MB = 4096;
+
+/** Default number of avatar image downloads allowed at once. */
+export const DEFAULT_BLOB_DOWNLOAD_CONCURRENCY = 3;
+export const MIN_BLOB_DOWNLOAD_CONCURRENCY = 1;
+export const MAX_BLOB_DOWNLOAD_CONCURRENCY = 8;
+
+/** Default LRU cap for live object URLs (one per viewed record). */
+export const DEFAULT_OBJECT_URL_CACHE_LIMIT = 64;
+export const MIN_OBJECT_URL_CACHE_LIMIT = 8;
+export const MAX_OBJECT_URL_CACHE_LIMIT = 512;
+
+/** Import limits: a local file must not be able to exhaust memory or fill the
+ *  history with an unbounded number of records. */
+export const IMPORT_MAX_FILE_BYTES = 256 * 1024 * 1024;
+export const IMPORT_MAX_USERS = 10_000;
+export const IMPORT_MAX_RECORDS = 100_000;
+/** Earliest timestamp accepted from an imported record. */
+export const IMPORT_MIN_TIMESTAMP_MS = Date.UTC(2000, 0, 1);
+
 /** Max entries in the sniffer's "already seen" dedup set. */
 export const SEEN_LIMIT = 10_000;
 
@@ -78,8 +101,12 @@ export const GATEWAY_POLL_MIN_INTERVAL_MS = 5 * 60_000;
 /** Delay between users when backfilling history on plugin start. */
 export const GAP_FILL_STAGGER_MS = 300;
 
-/** Upper bound on how often the coalesced `lastSeenAt` writes hit the store. */
+/** Upper bound on how often the coalesced history writes hit the store. */
 export const SEEN_FLUSH_INTERVAL_MS = 5_000;
+
+/** Records-only changes persist quickly; `lastSeenAt` alone is much less
+ *  important and churns on every message, so it flushes far less often. */
+export const LAST_SEEN_FLUSH_INTERVAL_MS = 60_000;
 
 /** Poll interval defaults (minutes kept only for settings migration). */
 export const DEFAULT_POLL_INTERVAL_MINUTES = 10;

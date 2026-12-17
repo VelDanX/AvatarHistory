@@ -32,7 +32,13 @@ function RailThumb({
     onSelect(): void;
     innerRef?: (el: HTMLImageElement | null) => void;
 }) {
-    const { src, onLoad, onError } = useAvatarImage(userId, rec, THUMB_SIZES);
+    const { src, onLoad, onError } = useAvatarImage(userId, rec, THUMB_SIZES, {
+        // Inactive thumbs still read an existing local copy, otherwise an old
+        // avatar whose CDN URL is gone showed a placeholder until selected.
+        // They just do not fetch a missing copy; the active one repairs it.
+        loadBlob: true,
+        repairMissing: active,
+    });
 
     return (
         <img

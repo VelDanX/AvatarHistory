@@ -21,7 +21,9 @@ const log = new Logger("AvatarHistory");
  * re-emits every dispatch it receives, so this taps the stream that is already
  * there — no connection, no requests, no intents of our own.
  *
- * - `USER_UPDATE` — the payload *is* the user object (self and contacts).
+ * - `USER_UPDATE` — a flux action carrying the user on `user` (the same shape
+ *   Discord's other dispatchers use); fall back to the payload itself just in
+ *   case a caller dispatches a raw user object.
  * - `GUILD_MEMBER_UPDATE` — a member payload, so the global avatar sits on
  *   `user`. The top-level `avatar` on it is the *guild* avatar, served from
  *   `/guilds/<guild>/users/<user>/` on the CDN, which is not what this store
@@ -47,7 +49,7 @@ const log = new Logger("AvatarHistory");
  * this listener must be the single switch for these events.
  */
 const SOURCES = {
-    USER_UPDATE: (payload: any) => [payload],
+    USER_UPDATE: (payload: any) => [payload?.user ?? payload],
     GUILD_MEMBER_UPDATE: (payload: any) => [payload?.user],
     MESSAGE_CREATE: (payload: any) => [payload?.author],
     PRESENCE_UPDATES: (payload: any) => payload?.updates?.map((update: any) => update?.user) ?? [],
@@ -67,14 +69,14 @@ let storeReady = false;
  */
 const lastLoggedState = new Map<string, string>();
 
-export function startGatewayTracking(ready: Promise<void>): void {
+export function startGatewayTracking(ready: Promise<boolean>): void {
     if (unsubscribeAll) return;
     const subscriptions: Array<() => void> = [];
     unsubscribeAll = subscriptions;
-    void ready.then(() => {
+    void ready.then(loaded => {
         // A ready promise from a superseded start must not unlock the new
         // subscription before that generation's own store load has finished.
-        if (unsubscribeAll === subscriptions) storeReady = true;
+        if (loaded && unsubscribeAll === subscriptions) storeReady = true;
     });
 
     for (const event of Object.keys(SOURCES) as Array<keyof typeof SOURCES>) {

@@ -4,23 +4,184 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { get, set } from "@api/DataStore";
+import { del, get, set } from "@api/DataStore";
+import { SettingsStore } from "@api/Settings";
 import { Logger } from "@utils/Logger";
 
-import { buildAvatarUrlFallbacks } from "../cdnUrl";
-import { BLOB_BUDGET_BYTES, BLOB_FETCH_SIZES, BLOB_FETCH_TIMEOUT_MS } from "../config";
+import { avatarFormatsFor, buildAvatarUrlFallbacks } from "../cdnUrl";
+import {
+    BLOB_BUDGET_BYTES,
+    BLOB_FETCH_SIZES,
+    BLOB_FETCH_TIMEOUT_MS,
+    DEFAULT_BLOB_CACHE_BUDGET_MB,
+    DEFAULT_BLOB_DOWNLOAD_CONCURRENCY,
+    DEFAULT_OBJECT_URL_CACHE_LIMIT,
+    MAX_BLOB_CACHE_BUDGET_MB,
+    MAX_BLOB_DOWNLOAD_CONCURRENCY,
+    MAX_OBJECT_URL_CACHE_LIMIT,
+    MIN_BLOB_CACHE_BUDGET_MB,
+    MIN_BLOB_DOWNLOAD_CONCURRENCY,
+    MIN_OBJECT_URL_CACHE_LIMIT
+} from "../config";
+import { markOwnRequest } from "../sync/ownRequests";
 // Intentional cycle with ./history: runtime-only use of hoisted declarations, safe under ESM.
-import { updateRecord } from "./history";
+import { history, isStoreHydrated, updateRecord } from "./history";
 import { AvatarRecord, blobKeyFor } from "./types";
 
 const log = new Logger("AvatarHistory");
 
 const pendingBlobs = new Map<string, Promise<Blob | null>>();
-const blobObjectUrls = new Map<string, string>();
+interface CachedObjectUrl {
+    url: string;
+    refs: number;
+    lastUsed: number;
+}
+const blobObjectUrls = new Map<string, CachedObjectUrl>();
 const pendingBlobObjectUrls = new Map<string, Promise<string | null>>();
+/** Object URL bookkeeping is keyed case-insensitively, like record hashes. */
+const objectUrlKey = (userId: string, rec: AvatarRecord): string => `${userId}:${rec.hash.toLowerCase()}`;
 
 const revokedBlobFetches = new Set<string>();
 const revokedBlobObjectUrls = new Set<string>();
+
+function configuredNumber(value: unknown, fallback: number, min: number, max: number): number {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+}
+
+/** Read through the unproxied store on purpose: importing the plugin settings
+ *  module here would create a settings → UI → store → blobs cycle. The defaults
+ *  below cover a value that has never been written. */
+function configuredSetting(name: string, fallback: number, min: number, max: number): number {
+    const plugin = SettingsStore.plain.plugins.AvatarHistory as Record<string, unknown> | undefined;
+    return configuredNumber(plugin?.[name], fallback, min, max);
+}
+
+function cacheBudgetBytes(): number {
+    return configuredSetting(
+        "cacheBudgetMegabytes",
+        DEFAULT_BLOB_CACHE_BUDGET_MB,
+        MIN_BLOB_CACHE_BUDGET_MB,
+        MAX_BLOB_CACHE_BUDGET_MB
+    ) * 1024 * 1024;
+}
+
+function downloadConcurrency(): number {
+    return Math.floor(configuredSetting(
+        "downloadConcurrency",
+        DEFAULT_BLOB_DOWNLOAD_CONCURRENCY,
+        MIN_BLOB_DOWNLOAD_CONCURRENCY,
+        MAX_BLOB_DOWNLOAD_CONCURRENCY
+    ));
+}
+
+function objectUrlCacheLimit(): number {
+    return Math.floor(configuredSetting(
+        "objectUrlCacheLimit",
+        DEFAULT_OBJECT_URL_CACHE_LIMIT,
+        MIN_OBJECT_URL_CACHE_LIMIT,
+        MAX_OBJECT_URL_CACHE_LIMIT
+    ));
+}
+
+/** Bytes currently accounted for by cached copies. Metadata `size` is written
+ *  whenever a blob is stored or read back, so this stays cheap and avoids
+ *  reading every multi-MB blob just to show or enforce the budget. */
+export function cachedBlobBytes(): number {
+    let total = 0;
+    for (const entry of Object.values(history)) {
+        for (const rec of entry.records) {
+            if (rec.hasBlob && rec.size > 0) total += rec.size;
+        }
+    }
+    return total;
+}
+
+export function cachedBlobCount(): number {
+    let total = 0;
+    for (const entry of Object.values(history)) {
+        for (const rec of entry.records) if (rec.hasBlob) total++;
+    }
+    return total;
+}
+
+// A tiny FIFO semaphore: rail/profile opens can request dozens of copies at
+// once, but the network should only serve the configured number concurrently.
+let activeDownloads = 0;
+const downloadWaiters: Array<() => void> = [];
+
+async function acquireDownloadSlot(): Promise<void> {
+    if (activeDownloads < downloadConcurrency()) {
+        activeDownloads++;
+        return;
+    }
+    await new Promise<void>(resolve => downloadWaiters.push(resolve));
+}
+
+function releaseDownloadSlot(): void {
+    activeDownloads--;
+    while (downloadWaiters.length && activeDownloads < downloadConcurrency()) {
+        activeDownloads++;
+        downloadWaiters.shift()!();
+    }
+}
+
+/** One bounded CDN request. The concurrency slot covers the body transfer too,
+ *  not just the headers, and a timeout releases it even if the CDN hangs. */
+async function fetchBlobCandidate(url: string): Promise<Blob | null> {
+    await acquireDownloadSlot();
+    const control = new AbortController();
+    const timer = setTimeout(() => control.abort(), BLOB_FETCH_TIMEOUT_MS);
+    try {
+        markOwnRequest(url);
+        const res = await fetch(url, { credentials: "omit", signal: control.signal });
+        if (!res.ok) return null;
+        return await res.blob();
+    } finally {
+        clearTimeout(timer);
+        releaseDownloadSlot();
+    }
+}
+
+// Serialize the budget check and the write: two concurrent downloads must not
+// both observe the same remaining space and overshoot the configured total.
+let blobWriteChain: Promise<void> = Promise.resolve();
+
+export function cacheBlobWithinBudget(
+    userId: string,
+    rec: AvatarRecord,
+    key: string,
+    blob: Blob
+): Promise<boolean> {
+    const write = blobWriteChain.then(async () => {
+        if (revokedBlobFetches.has(key)) return false;
+        if (!isStoreHydrated()) return false;
+        const alreadyCounted = rec.hasBlob ? rec.size : 0;
+        const used = cachedBlobBytes() - alreadyCounted;
+        const budget = cacheBudgetBytes();
+        if (used + blob.size > budget) {
+            log.debug(
+                `Not caching avatar blob: cache budget reached (${used + blob.size} > ${budget})`,
+                userId, rec.hash
+            );
+            return false;
+        }
+        await set(key, blob);
+        // A deletion may have started while the write was in flight; its
+        // tombstone was already set, so remove the copy we just resurrected.
+        if (revokedBlobFetches.has(key)) {
+            await del(key).catch(e => log.debug("Removing orphan avatar blob failed", userId, rec.hash, e));
+            return false;
+        }
+        updateRecord(userId, rec, { hasBlob: true, size: blob.size });
+        return true;
+    }).catch(e => {
+        log.debug("Persisting avatar blob failed", userId, rec.hash, e);
+        return false;
+    });
+    blobWriteChain = write.then(() => { });
+    return write;
+}
 
 /** Marks a deleted copy. A slower read or fetch must not put it back after
  *  its history record is gone. The tombstone is released when that fetch ends,
@@ -33,100 +194,175 @@ export function cancelBlobFetches(userId: string, recs: AvatarRecord[]): void {
 }
 
 export async function fetchAvatarBlob(userId: string, rec: AvatarRecord): Promise<Blob | null> {
+    if (!isStoreHydrated()) return null;
     const key = blobKeyFor(userId, rec.hash);
-    const inflight = pendingBlobs.get(key);
-    if (inflight) return inflight;
-    revokedBlobFetches.delete(key);
-
-    const promise = (async () => {
-        // A new request before deletion is a deliberate cache attempt, and the
-        // pendingBlobs dedupe above cannot share a deleted item's old promise.
-        revokedBlobFetches.delete(key);
-        try {
-            const cached = await get<Blob>(key);
-            if (cached) {
-                if (revokedBlobFetches.has(key)) return null;
-                // A blob read back out of the store is a real persisted copy.
-                measureIfNeeded(userId, rec, cached);
-                updateRecord(userId, rec, { hasBlob: true, size: cached.size });
-                return cached;
-            }
-            // Best quality first, per path: the archived path is the only one
-            // that exists for hashes that are no longer the user's current
-            // avatar, and a stored copy outlives the CDN entry entirely.
-            const urls = buildAvatarUrlFallbacks(userId, rec.hash, rec.format, rec.avatarId, BLOB_FETCH_SIZES);
-            let blob: Blob | null = null;
-            for (const url of urls) {
-                // Bounded: a request that never settles would pin its key in
-                // `pendingBlobs` for the session, and dedup would hand that dead
-                // promise to every later caller.
-                const control = new AbortController();
-                const timer = setTimeout(() => control.abort(), BLOB_FETCH_TIMEOUT_MS);
-                try {
-                    const res = await fetch(url, { credentials: "omit", signal: control.signal });
-                    if (res.ok) {
-                        blob = await res.blob();
-                        break;
-                    }
-                } catch (e) {
-                    // Timeout / abort / network failure: try the next URL shape.
-                    log.debug("fetchAvatarBlob fetch failed", userId, rec.hash, url, e);
-                } finally {
-                    clearTimeout(timer);
-                }
-            }
-            if (!blob) return null;
-            // A 200 is not proof of an image: storing an error page would become a
-            // permanently broken thumbnail that never re-fetches.
-            const bt = (blob.type ?? "").toLowerCase();
-            if (bt && !bt.startsWith("image/") && bt !== "application/octet-stream") {
-                log.debug("fetchAvatarBlob got a non-image body", userId, rec.hash, bt);
-                return null;
-            }
-            // Metadata is recorded even for an oversized blob; only the *persisted
-            // copy* is skipped, since that is what the budget is about.
-            measureIfNeeded(userId, rec, blob);
-            if (blob.size > BLOB_BUDGET_BYTES) {
-                // hasBlob stays false: nothing was written under the blob key, and
-                // marking it would make purgeInvalidRecords and the sniffer's
-                // repair pass skip the record forever.
-                log.debug(`Not caching oversized avatar blob (${blob.size} > ${BLOB_BUDGET_BYTES})`, userId, rec.hash);
-                updateRecord(userId, rec, { size: blob.size });
-                return blob;
-            }
-            if (revokedBlobFetches.has(key)) {
-                revokedBlobFetches.delete(key);
-                return blob;
-            }
-            await set(key, blob);
-            updateRecord(userId, rec, { hasBlob: true, size: blob.size });
-            return blob;
-        } catch (e) {
-            revokedBlobFetches.delete(key);
-            log.debug("fetchAvatarBlob failed", userId, rec.hash, e);
-            return null;
-        } finally {
-            revokedBlobFetches.delete(key);
-            pendingBlobs.delete(key);
+    // The in-flight copy belongs to a record that was just deleted. Wait for
+    // its tombstone to clear, then make a fresh request instead of handing
+    // this caller the doomed promise (a new observation of the same hash must
+    // be able to cache its own copy). Iterative and bounded: a burst of
+    // deletions must not turn into unbounded recursion.
+    for (let attempt = 0; attempt < 4; attempt++) {
+        const inflight = pendingBlobs.get(key);
+        if (inflight) {
+            if (!revokedBlobFetches.has(key)) return inflight;
+            await inflight;
+            continue;
         }
-    })();
+        revokedBlobFetches.delete(key);
 
-    pendingBlobs.set(key, promise);
-    return promise;
+        const promise = (async () => {
+            try {
+                const cached = await get<Blob>(key);
+                if (cached) {
+                    if (revokedBlobFetches.has(key)) return null;
+                    // A blob read back out of the store is a real persisted copy.
+                    measureIfNeeded(userId, rec, cached);
+                    updateRecord(userId, rec, { hasBlob: true, size: cached.size });
+                    return cached;
+                }
+                // Best quality first, per path: the archived path is the only one
+                // that exists for hashes that are no longer the user's current
+                // avatar, and a stored copy outlives the CDN entry entirely. The
+                // preferred format goes first, but records captured before the CDN
+                // verdict was stored may only exist as another one.
+                const formats = avatarFormatsFor(rec.format);
+                let blob: Blob | null = null;
+                let foundFormat = rec.format;
+                for (const [formatIndex, format] of formats.entries()) {
+                    if (revokedBlobFetches.has(key)) return null;
+                    // The preferred format walks every path and size. A fallback
+                    // format only needs the best candidate: it exists to repair a
+                    // record whose stored format was wrong, not to triple the
+                    // worst-case walk (and keep this key pending for minutes).
+                    const sizes = formatIndex === 0 ? BLOB_FETCH_SIZES : [BLOB_FETCH_SIZES[0]];
+                    const urls = buildAvatarUrlFallbacks(userId, rec.hash, format, rec.avatarId, sizes);
+                    for (const url of urls) {
+                        if (revokedBlobFetches.has(key)) return null;
+                        // Bounded and globally paced: a request that never settles
+                        // would pin its key in `pendingBlobs` for the session, and
+                        // dedup would hand that dead promise to every later caller.
+                        try {
+                            blob = await fetchBlobCandidate(url);
+                            if (blob) {
+                                foundFormat = format;
+                                break;
+                            }
+                        } catch (e) {
+                            // Timeout / abort / network failure: try the next URL shape.
+                            log.debug("fetchAvatarBlob fetch failed", userId, rec.hash, url, e);
+                        }
+                    }
+                    if (blob) break;
+                }
+                if (!blob || revokedBlobFetches.has(key)) return null;
+                // A 200 is not proof of an image: storing an error page would become a
+                // permanently broken thumbnail that never re-fetches. Only treat the
+                // decoded format as trustworthy after the body passes this check.
+                const bt = (blob.type ?? "").toLowerCase();
+                if (bt && !bt.startsWith("image/") && bt !== "application/octet-stream") {
+                    log.debug("fetchAvatarBlob got a non-image body", userId, rec.hash, bt);
+                    return null;
+                }
+                if (foundFormat !== rec.format) updateRecord(userId, rec, { format: foundFormat });
+                // Metadata is recorded even for an oversized blob; only the *persisted
+                // copy* is skipped, since that is what the budget is about.
+                measureIfNeeded(userId, rec, blob);
+                if (blob.size > BLOB_BUDGET_BYTES) {
+                    // hasBlob stays false: nothing was written under the blob key, and
+                    // marking it would make purgeInvalidRecords and the sniffer's
+                    // repair pass skip the record forever.
+                    log.debug(`Not caching oversized avatar blob (${blob.size} > ${BLOB_BUDGET_BYTES})`, userId, rec.hash);
+                    updateRecord(userId, rec, { size: blob.size });
+                    return blob;
+                }
+                const stored = await cacheBlobWithinBudget(userId, rec, key, blob);
+                if (!stored) {
+                    if (revokedBlobFetches.has(key)) return null;
+                    updateRecord(userId, rec, { size: blob.size });
+                }
+                return blob;
+            } catch (e) {
+                log.debug("fetchAvatarBlob failed", userId, rec.hash, e);
+                return null;
+            } finally {
+                revokedBlobFetches.delete(key);
+                pendingBlobs.delete(key);
+            }
+        })();
+
+        pendingBlobs.set(key, promise);
+        return promise;
+    }
+    return null;
+}
+
+function acquireCachedObjectUrl(key: string): string | null {
+    const entry = blobObjectUrls.get(key);
+    if (!entry) return null;
+    entry.refs++;
+    entry.lastUsed = Date.now();
+    return entry.url;
+}
+
+/** Evict least-recently-used, unreferenced object URLs only: an image already
+ *  mounted in the profile/lightbox keeps its lease until it unmounts. */
+function trimObjectUrls(): void {
+    const limit = objectUrlCacheLimit();
+    let removed = false;
+    while (blobObjectUrls.size > limit) {
+        let victim: string | null = null;
+        let oldest = Infinity;
+        for (const [key, entry] of blobObjectUrls) {
+            if (entry.refs === 0 && entry.lastUsed < oldest) {
+                victim = key;
+                oldest = entry.lastUsed;
+            }
+        }
+        if (victim == null) break;
+        const entry = blobObjectUrls.get(victim);
+        if (entry) URL.revokeObjectURL(entry.url);
+        blobObjectUrls.delete(victim);
+        removed = true;
+    }
+    if (removed) notifyCacheListeners();
+}
+
+export function cachedObjectUrlCount(): number {
+    return blobObjectUrls.size;
+}
+
+const cacheListeners = new Set<() => void>();
+
+function notifyCacheListeners(): void {
+    for (const listener of cacheListeners) listener();
+}
+
+export function subscribeBlobCache(listener: () => void): () => void {
+    cacheListeners.add(listener);
+    return () => {
+        cacheListeners.delete(listener);
+    };
 }
 
 export async function getBlobObjectUrl(userId: string, rec: AvatarRecord): Promise<string | null> {
-    const key = `${userId}:${rec.hash}`;
-    const existing = blobObjectUrls.get(key);
+    const key = objectUrlKey(userId, rec);
+    const existing = acquireCachedObjectUrl(key);
     if (existing) return existing;
     const inflight = pendingBlobObjectUrls.get(key);
-    if (inflight) return inflight;
+    if (inflight) {
+        const url = await inflight;
+        return url ? acquireCachedObjectUrl(key) : null;
+    }
 
     const promise = (async () => {
         const blob = await fetchAvatarBlob(userId, rec);
         if (!blob || revokedBlobObjectUrls.has(key)) return null;
         const url = URL.createObjectURL(blob);
-        blobObjectUrls.set(key, url);
+        // The caller of this promise owns the first lease. Joined callers below
+        // acquire their own, so unmounting one thumbnail cannot revoke a URL
+        // another one is still using.
+        blobObjectUrls.set(key, { url, refs: 1, lastUsed: Date.now() });
+        notifyCacheListeners();
         return url;
     })().finally(() => {
         pendingBlobObjectUrls.delete(key);
@@ -136,19 +372,48 @@ export async function getBlobObjectUrl(userId: string, rec: AvatarRecord): Promi
     return promise;
 }
 
+let trimTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleTrim(): void {
+    if (trimTimer != null) return;
+    trimTimer = setTimeout(() => {
+        trimTimer = null;
+        trimObjectUrls();
+    }, 0);
+}
+
+/** Releases one component's lease. The URL is not revoked here: that happens
+ *  when the LRU trims an unreferenced entry, so a quick reopen is free. Trimming
+ *  is deferred so another image joining the same URL in the same tick acquires
+ *  its lease before the cache can drop it. */
+export function releaseBlobObjectUrl(userId: string, rec: AvatarRecord): void {
+    const key = objectUrlKey(userId, rec);
+    const entry = blobObjectUrls.get(key);
+    if (!entry) return;
+    entry.refs = Math.max(0, entry.refs - 1);
+    entry.lastUsed = Date.now();
+    scheduleTrim();
+}
+
 export function revokeBlobObjectUrl(userId: string, rec: AvatarRecord): void {
-    const key = `${userId}:${rec.hash}`;
+    const key = objectUrlKey(userId, rec);
     // A late blob read must not recreate an URL after its record was removed.
     if (pendingBlobObjectUrls.has(key)) revokedBlobObjectUrls.add(key);
-    const url = blobObjectUrls.get(key);
-    if (url) URL.revokeObjectURL(url);
-    blobObjectUrls.delete(key);
+    const entry = blobObjectUrls.get(key);
+    if (entry) {
+        URL.revokeObjectURL(entry.url);
+        blobObjectUrls.delete(key);
+        // No notify here: every caller also changes history, and a bulk reset
+        // would otherwise wake the settings UI once per record.
+    }
 }
 
 export function clearBlobUrls(): void {
     for (const key of pendingBlobObjectUrls.keys()) revokedBlobObjectUrls.add(key);
-    for (const url of blobObjectUrls.values()) URL.revokeObjectURL(url);
+    for (const entry of blobObjectUrls.values()) URL.revokeObjectURL(entry.url);
+    const hadEntries = blobObjectUrls.size > 0;
     blobObjectUrls.clear();
+    if (hadEntries) notifyCacheListeners();
 }
 
 // Starts an async decode to fill in `width`/`height` if they are still unknown,
@@ -190,42 +455,34 @@ async function measureBlob(userId: string, rec: AvatarRecord, blob: Blob): Promi
     }
 }
 
-export function blobToDataUrl(blob: Blob): Promise<string> {
+export function blobToDataUrl(blob: Blob, mimeType?: string): Promise<string> {
+    // A response may arrive with no/foreign Content-Type (fetchAvatarBlob
+    // tolerates application/octet-stream). Rebuilding the Blob with the known
+    // image type gives DataReader a valid `data:image/...` header.
+    const source = mimeType ? new Blob([blob], { type: mimeType }) : blob;
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result as string);
         reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(blob);
+        reader.readAsDataURL(source);
     });
 }
 
 export async function avatarToDataUrl(userId: string, rec: AvatarRecord): Promise<string | null> {
-    let blob = await fetchAvatarBlob(userId, rec);
-    if (!blob) {
-        // No stored copy: walk the same candidates as fetchAvatarBlob, best
-        // quality first. Bounded per URL for the same reason as above: a hang
-        // here leaves the button spinning.
-        for (const url of buildAvatarUrlFallbacks(userId, rec.hash, rec.format, rec.avatarId, BLOB_FETCH_SIZES)) {
-            const control = new AbortController();
-            const timer = setTimeout(() => control.abort(), BLOB_FETCH_TIMEOUT_MS);
-            try {
-                const res = await fetch(url, { credentials: "omit", signal: control.signal });
-                if (res.ok) {
-                    blob = await res.blob();
-                    break;
-                }
-            } catch (e) {
-                log.debug("avatarToDataUrl fetch failed", userId, rec.hash, url, e);
-            } finally {
-                clearTimeout(timer);
-            }
-        }
-        if (!blob) return null;
-    }
-    if (blob.type === "image/webp") {
+    // fetchAvatarBlob already walks every path, size and format candidate; a
+    // second walk here would only repeat the same dead requests.
+    const blob = await fetchAvatarBlob(userId, rec);
+    if (!blob) return null;
+    const type = (blob.type ?? "").toLowerCase().split(";")[0].trim();
+    if (type === "image/webp" || (!type.startsWith("image/") && rec.format === "webp")) {
         return blobToPngDataUrl(blob);
     }
-    return blobToDataUrl(blob);
+    if (type.startsWith("image/")) {
+        return blobToDataUrl(blob);
+    }
+    // No trustworthy image MIME: use the record's format so Discord does not
+    // receive `data:application/octet-stream` as the avatar.
+    return blobToDataUrl(blob, `image/${rec.format}`);
 }
 
 function blobToPngDataUrl(blob: Blob): Promise<string | null> {

@@ -8,13 +8,14 @@ import { Logger } from "@utils/Logger";
 import { UserStore } from "@webpack/common";
 
 import { migratePollIntervalSetting, settings } from "./settings";
-import { clearBlobUrls, flushHistory, invalidateStoreOperations, loadStore, setTracked } from "./store";
+import { clearBlobUrls, flushHistory, invalidateStoreOperations, loadStore, markStoreUnloaded } from "./store";
 import { purgeInvalidRecords } from "./sync/cdn";
 import { startGatewayTracking, stopGatewayTracking } from "./sync/gateway";
 import { pullRecentFromServer } from "./sync/recentSync";
-import { startRecentSync, stopRecentSync } from "./sync/sniffer";
+import { clearSeenAvatars, startRecentSync, stopRecentSync } from "./sync/sniffer";
 import {
     fillHistoryGaps,
+    forgetAvatarAttempts,
     isAnyTrackingActive,
     recordUserAvatar,
     resolvePollIntervalMs,
@@ -37,7 +38,9 @@ const log = new Logger("AvatarHistory");
  * a (re)connect arrive).
  */
 let storeLoaded = false;
-let storeReady: Promise<void> | null = null;
+let storeReady: Promise<boolean> | null = null;
+/** In-flight shutdown flush; a fast stop→start waits for it before reading. */
+let pendingShutdown: Promise<void> | null = null;
 
 /**
  * Bumped by every startAvatarHistory() and stopAvatarHistory(). It is what
@@ -71,8 +74,8 @@ export function whenStoreLoaded(run: () => void): void {
     // wait on and none to write through, so drop rather than fire blind.
     if (!ready) return;
     const gen = generation;
-    void ready.then(() => {
-        if (gen !== generation) return;
+    void ready.then(loaded => {
+        if (!loaded || gen !== generation || !storeLoaded) return;
         guarded();
     });
 }
@@ -81,6 +84,10 @@ export function whenStoreLoaded(run: () => void): void {
  *  periodic sweep and the one-time store bootstrap. */
 export function startAvatarHistory(): void {
     migratePollIntervalSetting();
+    // Attempt markers are session-scoped. A restart re-opens every capture path;
+    // keeping old claims would silently skip the same user+hash for up to five
+    // minutes after the plugin was re-enabled.
+    forgetAvatarAttempts();
 
     log.info(
         `Config: trackSelf=${settings.store.trackSelf} trackFriends=${settings.store.trackFriends} `
@@ -91,57 +98,59 @@ export function startAvatarHistory(): void {
     // Distinct generation for this start(); a stop()/restart bumps `generation`
     // to supersede this bootstrap and everything it deferred.
     const myGen = ++generation;
-    let resolveReady!: () => void;
-    storeReady = new Promise<void>(r => resolveReady = r);
+    storeLoaded = false;
+    let resolveReady!: (loaded: boolean) => void;
+    storeReady = new Promise<boolean>(r => resolveReady = r);
 
     // Start the read before any collector can capture the store generation.
     // In particular, startRecentSync immediately scans avatars already on
     // screen; their wait on storeReady must not mistake this same load for a
     // reset/restart and discard the whole initial scan.
-    const loading = loadStore();
+    const loading = loadStore(pendingShutdown ?? undefined);
     startRecentSync(isAnyTrackingActive, storeReady, shouldTrack);
     startBackgroundSync(storeReady);
     // Taps the WebSocket the client already holds; gated on storeReady inside.
     startGatewayTracking(storeReady);
 
-    void loading.then(() => {
+    let loaded = false;
+    void loading.then(loadSucceeded => {
         // A stop() (or a fast stop→start) supersedes this bootstrap before the
         // read finishes: skip recording self and back-filling gaps into a store
         // the next start() has not (re)loaded yet.
-        if (myGen !== generation) return;
+        if (!loadSucceeded || myGen !== generation) return;
+        loaded = true;
         if (settings.store.trackSelf) {
             const self = UserStore.getCurrentUser();
             if (self?.avatar) {
-                // Both links can reject (persistTrackedSet and the store write
-                // inside recordUserAvatar) and nothing else awaits them, so the
-                // chain ends in a catch — otherwise a failed startup record
-                // would surface as an unhandled rejection with no attribution.
-                void setTracked(self.id, true)
-                    .then(() => {
-                        if (myGen !== generation) return;
-                        return recordUserAvatar(self);
-                    })
+                // recordUserAvatar can reject (the store write inside it) and
+                // nothing else awaits it, so the chain ends in a catch — otherwise
+                // a failed startup record would surface as an unhandled rejection.
+                void recordUserAvatar(self)
                     .catch(e => log.warn("Startup: failed to record own avatar", e));
             }
         }
         void fillHistoryGaps().catch(e => log.warn("Startup gap fill failed", e));
+    }).catch(e => {
+        // A failed read must never unlock collectors: their first write could
+        // replace a perfectly good on-disk history with an empty in-memory one.
+        log.warn("Startup: failed to load avatar history; collectors remain paused", e);
     }).finally(() => {
-        // Gate the *effects*, not the resolution. The other awaiters of this
-        // storeReady (sniffer, BackgroundSync, gateway) settle on their own
-        // stopped/null checks, so resolving unconditionally keeps a superseded
-        // storeReady from dangling. What must not happen is a superseded start()
-        // flipping storeLoaded or running pullRecent/purge against a store the
-        // fresh start() has not reloaded yet.
-        if (myGen === generation) {
+        const usable = loaded && myGen === generation;
+        if (usable) {
             storeLoaded = true;
             const self = UserStore.getCurrentUser();
             void pullRecentFromServer();
             // Self only: other users' records are still back-fill candidates,
             // and purgeInvalidRecords would eat the ones whose CDN copy is
             // already gone.
-            if (self) void purgeInvalidRecords(self.id);
+            if (self) void purgeInvalidRecords(self.id, undefined, rec => {
+                forgetAvatarAttempts(self.id, rec.hash);
+                clearSeenAvatars(self.id, rec.hash);
+            }).catch(e => log.warn("Startup: failed to purge invalid avatars", e));
         }
-        resolveReady();
+        // Resolve both success and failure so superseded waiters can retire.
+        // Every consumer checks the boolean and stays paused on a failed read.
+        resolveReady(usable);
     });
 }
 
@@ -152,6 +161,7 @@ export async function stopAvatarHistory(): Promise<void> {
     // a superseded bootstrap tail from landing on the store the next start()
     // has not reloaded yet.
     generation++;
+    const stopGeneration = generation;
     invalidateStoreOperations();
     storeLoaded = false;
     storeReady = null;
@@ -163,5 +173,17 @@ export async function stopAvatarHistory(): Promise<void> {
     // A sweep may have touched the store moments before shutdown. The plugin
     // manager does not await stop(), so catch here as well as awaiting: a failed
     // flush must still have an owner and leave the rest of stop() completed.
-    await flushHistory().catch(e => log.warn("Shutdown: failed to flush avatar history", e));
+    // A quick stop→start chains its loadStore() behind this promise.
+    // Call flushHistory() synchronously when nothing else is pending: a fast
+    // stop→start runs immediately after this stop returns, and loadStore()
+    // marks the store unhydrated right away — the flush must already have
+    // queued its write by then. A second stop chains behind the first.
+    const shutdown = (pendingShutdown ? pendingShutdown.then(() => flushHistory()) : flushHistory())
+        .catch(e => log.warn("Shutdown: failed to flush avatar history", e));
+    pendingShutdown = shutdown;
+    await shutdown;
+    if (pendingShutdown === shutdown) pendingShutdown = null;
+    // Only after the final flush, and only if a quick stop→start has not already
+    // begun: marking the newer lifecycle unloaded would block all its writes.
+    if (generation === stopGeneration) markStoreUnloaded();
 }

@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "@webpack/common";
 
-import { useHistory } from "../../store";
+import { sameHash, useHistory } from "../../store";
 
 /** Minimum distance from the screen edge before a click navigates the lightbox. */
 const CLICK_ZONE_MARGIN = 180;
@@ -24,10 +24,22 @@ export function edgeNavigationAt(clientX: number, clientY: number, width: number
 
 /** Current index, records, shared refs, and the global Esc/arrow subscriptions. */
 export function useLightboxState(userId: string, initialIndex: number, onClose: () => void) {
-    const [index, setIndex] = useState(initialIndex);
     const recs = useHistory(userId);
+    // Selection follows the avatar, not its numeric slot: a new record arriving
+    // while the lightbox is open must not silently swap the picture under the
+    // cursor (or make a confirmation apply to a different one).
+    const [selectedHash, setSelectedHash] = useState<string | null>(() => recs[initialIndex]?.hash ?? null);
     const recCount = recs.length;
-    const rec = recs[index] ?? recs[0];
+    const selectedIndex = recs.findIndex(r => selectedHash != null && sameHash(r.hash, selectedHash));
+    const lastValidIndexRef = useRef(initialIndex);
+    const fallbackIndex = Math.max(0, Math.min(lastValidIndexRef.current, recCount - 1));
+    const index = selectedIndex === -1 ? fallbackIndex : selectedIndex;
+    const rec = recs[index];
+
+    useEffect(() => {
+        if (selectedIndex !== -1) lastValidIndexRef.current = selectedIndex;
+    }, [selectedIndex]);
+
     const recRef = useRef(rec);
     recRef.current = rec;
 
@@ -42,9 +54,17 @@ export function useLightboxState(userId: string, initialIndex: number, onClose: 
         activeRef.current = el;
     }, []);
 
+    const setIndex = useCallback((nextIndex: number): void => {
+        const target = recs[nextIndex];
+        if (target) setSelectedHash(target.hash);
+    }, [recs]);
+
     const go = useCallback((dir: number) => {
-        setIndex(i => (recCount ? (i + dir + recCount) % recCount : 0));
-    }, [recCount]);
+        if (!recCount) return;
+        const currentIndex = selectedIndex === -1 ? fallbackIndex : selectedIndex;
+        const next = recs[(currentIndex + dir + recCount) % recCount];
+        if (next) setSelectedHash(next.hash);
+    }, [fallbackIndex, recCount, recs, selectedIndex]);
 
     // Focus the key sink and wire up the global Esc/arrow consumers.
     useEffect(() => {
@@ -52,6 +72,11 @@ export function useLightboxState(userId: string, initialIndex: number, onClose: 
         if (el) el.focus();
 
         const onKeyDown = (e: KeyboardEvent): void => {
+            // A context menu owns Escape/arrows while it is open; do not close
+            // or switch the lightbox underneath it. Do not check defaultPrevented:
+            // Discord's own window listeners mark Escape handled before ours runs,
+            // which previously swallowed the close key entirely.
+            if (document.querySelector(".vc-avh-lb-menu")) return;
             if (e.key === "Escape") onClose();
             else if (e.key === "ArrowLeft" || e.key === "ArrowRight") go(e.key === "ArrowLeft" ? -1 : 1);
         };
@@ -60,14 +85,17 @@ export function useLightboxState(userId: string, initialIndex: number, onClose: 
         return () => window.removeEventListener("keydown", onKeyDown);
     }, [go, onClose]);
 
-    // Close when history becomes empty; clamp an out-of-range index.
+    // Close when history becomes empty; move to a neighbouring record if the
+    // selected one was deleted.
     useEffect(() => {
         if (!recCount) {
             onClose();
             return;
         }
-        setIndex(i => (i > recCount - 1 ? recCount - 1 : i));
-    }, [recCount, onClose]);
+        if (selectedIndex !== -1) return;
+        const fallback = recs[Math.min(lastValidIndexRef.current, recCount - 1)];
+        if (fallback) setSelectedHash(fallback.hash);
+    }, [recCount, recs, selectedIndex, onClose]);
 
     // Keep the active thumbnail scrolled into the middle of the rail.
     useEffect(() => {

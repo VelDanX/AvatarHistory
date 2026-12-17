@@ -203,6 +203,26 @@
     display: none;
 }
 
+.vc-avh-storage {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex-basis: 100%;
+    margin-top: 2px;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    line-height: 1.35;
+}
+
+.vc-avh-storage strong {
+    color: var(--text-normal);
+    font-weight: 600;
+}
+
+.vc-avh-storage-over {
+    color: var(--text-danger);
+}
+
 .vc-avh-profile-header {
     display: flex;
     align-items: center;
@@ -863,20 +883,4 @@
 @keyframes vc-avh-lb-progress-slide {
     from { margin-left: -40%; }
     to { margin-left: 100%; }
-}
-
-.vc-avh-lb-thumb-spacer {
-    width: 68px;
-    height: 68px;
-    flex: 0 0 auto;
-    border-radius: 12px;
-    border: 2px solid transparent;
-    box-sizing: border-box;
-    background: rgb(255 255 255 / 6%);
-    cursor: pointer;
-    transition: background 0.15s ease;
-}
-
-.vc-avh-lb-thumb-spacer:hover {
-    background: rgb(255 255 255 / 12%);
 }

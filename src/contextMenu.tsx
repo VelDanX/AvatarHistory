@@ -7,7 +7,7 @@
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { Logger } from "@utils/Logger";
 import { User } from "@vencord/discord-types";
-import { Alerts, Menu, RelationshipStore, UserStore } from "@webpack/common";
+import { Alerts, Menu, RelationshipStore, showToast, UserStore } from "@webpack/common";
 
 import { settings } from "./settings";
 import { isTracked, setTracked } from "./store";
@@ -34,7 +34,10 @@ function confirmGlobalReset(): void {
         confirmText: "Reset",
         confirmColor: "danger",
         cancelText: "Cancel",
-        onConfirm: () => void resetAndResync().catch(e => log.warn("Reset avatar history: failed", e)),
+        onConfirm: () => void resetAndResync().catch(e => {
+            log.warn("Reset avatar history: failed", e);
+            showToast({ text: "Failed to reset avatar history", variant: "critical" });
+        }),
     });
 }
 
@@ -66,6 +69,9 @@ export const userContextPatch: NavContextMenuPatchCallback = (children, { user }
                     const next = !isTracked(user.id);
                     void setTracked(user.id, next).then(() => {
                         if (next) recordFromMenu(user, "Track avatar changes");
+                    }).catch(e => {
+                        log.warn("Failed to update tracking", user.id, e);
+                        showToast({ text: "Failed to update tracking", variant: "critical" });
                     });
                 }}
             />
@@ -76,7 +82,12 @@ export const userContextPatch: NavContextMenuPatchCallback = (children, { user }
                 key="vc-avh-sync-recent"
                 id="vc-avh-sync-recent"
                 label="Sync recent avatars from Discord"
-                action={() => void syncRecentNow()}
+                action={() => {
+                    void syncRecentNow().catch(e => {
+                        log.warn("Sync recent avatars: failed", e);
+                        showToast({ text: "Failed to sync recent avatars", variant: "critical" });
+                    });
+                }}
             />,
             <Menu.MenuItem
                 key="vc-avh-reset"

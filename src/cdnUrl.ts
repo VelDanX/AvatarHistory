@@ -4,6 +4,17 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+export type AvatarFormat = "png" | "gif" | "webp";
+
+/** Formats to probe for a record whose preferred format is `format`, best first. */
+export function avatarFormatsFor(format: AvatarFormat): AvatarFormat[] {
+    return format === "gif"
+        ? ["gif", "webp", "png"]
+        : format === "webp"
+            ? ["webp", "png", "gif"]
+            : ["png", "webp", "gif"];
+}
+
 /** Builds a Discord CDN URL for an avatar, optionally an archived one
  *  (`/avatars/:userId/archived/:avatarId/` vs plain `/avatars/:userId/`). */
 export function buildAvatarUrl(userId: string, hash: string, format: "png" | "gif" | "webp", size: number, avatarId?: string): string {

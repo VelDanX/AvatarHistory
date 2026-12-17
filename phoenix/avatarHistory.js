@@ -1,0 +1,780 @@
+// @description Passively save avatar history of tracked users and browse it from their profile
+// @version 0.1.0
+// @author VelDanX
+// @permissions gateway discord-read
+
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vencord & Equicord contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
+ * Sunbird port of the Equicord AvatarHistory plugin for Discord Phoenix.
+ *
+ * The Sunbird runtime is QuickJS with a typed `phoenix` object: no DOM, no
+ * React, no IndexedDB and no binary fetch response, so this build keeps the
+ * core metadata history and the profile/history UI, while local image copies
+ * and "set as avatar" stay in the Equicord version until Phoenix exposes
+ * binary file access to plugins.
+ */
+
+const STORAGE_KEY = "state";
+const HISTORY_VERSION = 1;
+const HASH_RE = /^(a_)?[0-9a-f]{32}$/i;
+const USER_ID_RE = /^\d{15,21}$/;
+const AVATAR_ID_RE = /^\d{15,21}$/;
+const MIN_TIMESTAMP_MS = Date.UTC(2000, 0, 1);
+const MAX_RECORDS_PER_USER = 500;
+const MAX_USERS = 10_000;
+const MAX_RECORDS_TOTAL = 100_000;
+const FLUSH_INTERVAL_MS = 1_500;
+const FRIENDS_REFRESH_MS = 10 * 60_000;
+
+const settings = phoenix.settings.define({
+    trackSelf: {
+        type: "switch",
+        title: "Track my avatar changes",
+        description: "Automatically record your own avatar history",
+        default: true,
+        onChange() { wakePoll(); },
+    },
+    trackFriends: {
+        type: "switch",
+        title: "Track friends' avatar changes",
+        description: "Automatically record avatars of all friends",
+        default: false,
+        onChange() { wakePoll(); },
+    },
+    pollTracked: {
+        type: "switch",
+        title: "Periodically re-check tracked users",
+        description: "Check tracked users' current avatars in the background",
+        default: true,
+        onChange() { wakePoll(); },
+    },
+    pollIntervalSeconds: {
+        type: "number",
+        title: "Poll interval (seconds)",
+        description: "How often tracked users are re-checked (30-1800 seconds)",
+        default: 300,
+        onChange() { wakePoll(); },
+    },
+    gatewaySync: {
+        type: "switch",
+        title: "Read avatar updates from gateway events",
+        description: "Record avatar changes carried by message and user events",
+        default: true,
+        onChange() { wakePoll(); },
+    },
+    notice: {
+        type: "notice",
+        title: "Local image copies and 'Set as avatar' need binary access that Sunbird does not expose to JavaScript plugins yet. History entries keep Discord CDN links.",
+    },
+    importJson: {
+        type: "text",
+        title: "Import history JSON",
+        description: "Paste an AvatarHistory export (JSON) and press Import below",
+        default: "",
+    },
+    syncRecent: {
+        type: "button",
+        title: "Sync recent avatars from Discord",
+        onPress() {
+            pullRecentFromServer()
+                .then(added => phoenix.ui.toast(added ? `AvatarHistory: ${added} avatar(s) restored` : "AvatarHistory: nothing new"))
+                .catch(() => phoenix.ui.toast("AvatarHistory: failed to sync recent avatars"));
+        },
+    },
+    exportJson: {
+        type: "button",
+        title: "Copy all history (JSON)",
+        onPress() {
+            try {
+                phoenix.ui.copy(JSON.stringify(exportHistory()));
+                phoenix.ui.toast("AvatarHistory: history JSON copied");
+            } catch {
+                phoenix.ui.toast("AvatarHistory: export failed");
+            }
+        },
+    },
+    importAction: {
+        type: "button",
+        title: "Import history from the text field above",
+        onPress() {
+            const result = importHistory(settings.importJson || "");
+            phoenix.ui.toast(result.error
+                ? `AvatarHistory: import failed (${result.error})`
+                : result.imported
+                    ? `AvatarHistory: imported ${result.imported} record(s)`
+                    : "AvatarHistory: no new records");
+        },
+    },
+});
+
+let stopped = false;
+let dirty = false;
+let reschedulePoll = false;
+let selfId = null;
+let profileTab = null;
+let friendsFetchedAt = 0;
+const friendIds = new Set();
+const menuRemovers = [];
+const uiRemovers = [];
+
+const state = loadState();
+const trackedSet = new Set(state.tracked);
+
+function logInfo(message) {
+    try { phoenix.log.info(message); } catch { /* noop */ }
+}
+function logWarn(message, err) {
+    try { phoenix.log.warn(err ? `${message}: ${err}` : message); } catch { /* noop */ }
+}
+function toast(message) {
+    try { phoenix.ui.toast(String(message)); } catch { /* noop */ }
+}
+
+function sameHash(a, b) {
+    return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+}
+
+function sanitizeRecord(value, now = Date.now()) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    if (typeof value.hash !== "string" || !HASH_RE.test(value.hash)) return null;
+    if (typeof value.timestamp !== "number" || !Number.isFinite(value.timestamp) || value.timestamp < MIN_TIMESTAMP_MS) return null;
+    const hash = value.hash.toLowerCase();
+    const format = value.format === "gif" || value.format === "webp" || value.format === "png"
+        ? value.format
+        : hash.startsWith("a_") ? "gif" : "png";
+    const avatarId = typeof value.avatarId === "string" && AVATAR_ID_RE.test(value.avatarId)
+        ? value.avatarId
+        : undefined;
+    return {
+        hash,
+        ...(avatarId ? { avatarId } : {}),
+        timestamp: Math.min(value.timestamp, now),
+        format,
+        size: 0,
+        hasBlob: false,
+        width: 0,
+        height: 0,
+    };
+}
+
+function sortRecords(records) {
+    records.sort((a, b) => b.timestamp - a.timestamp);
+}
+
+function loadState() {
+    const empty = { version: HISTORY_VERSION, users: {}, tracked: [] };
+    let raw;
+    try { raw = phoenix.storage.get(STORAGE_KEY); } catch { raw = undefined; }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return empty;
+
+    const now = Date.now();
+    const users = {};
+    let recordBudget = 0;
+    if (raw.users && typeof raw.users === "object" && !Array.isArray(raw.users)) {
+        for (const [userId, entry] of Object.entries(raw.users)) {
+            if (!USER_ID_RE.test(userId) || Object.keys(users).length >= MAX_USERS) continue;
+            const records = [];
+            const source = Array.isArray(entry) ? entry : entry && Array.isArray(entry.records) ? entry.records : [];
+            for (const item of source) {
+                if (recordBudget >= MAX_RECORDS_TOTAL || records.length >= MAX_RECORDS_PER_USER) break;
+                const rec = sanitizeRecord(item, now);
+                if (!rec || records.some(r => sameHash(r.hash, rec.hash))) continue;
+                records.push(rec);
+                recordBudget++;
+            }
+            sortRecords(records);
+            const lastSeenAt = entry && typeof entry === "object" && !Array.isArray(entry)
+                && typeof entry.lastSeenAt === "number" && Number.isFinite(entry.lastSeenAt)
+                ? Math.min(entry.lastSeenAt, now)
+                : 0;
+            if (records.length || lastSeenAt > 0) users[userId] = { records, lastSeenAt };
+        }
+    }
+    const tracked = Array.isArray(raw.tracked)
+        ? [...new Set(raw.tracked.filter(id => typeof id === "string" && USER_ID_RE.test(id)))]
+        : [];
+    return { version: HISTORY_VERSION, users, tracked };
+}
+
+function markDirty() {
+    dirty = true;
+}
+function flushState() {
+    if (!dirty) return;
+    dirty = false;
+    try {
+        phoenix.storage.set(STORAGE_KEY, state);
+    } catch (err) {
+        dirty = true;
+        logWarn("Failed to save avatar history", err);
+    }
+}
+
+function ensureEntry(userId) {
+    let entry = state.users[userId];
+    if (!entry) {
+        entry = { records: [], lastSeenAt: 0 };
+        state.users[userId] = entry;
+    }
+    return entry;
+}
+
+function updateProfileView(userId) {
+    try { profileTab?.update?.(userId); } catch { /* noop */ }
+}
+
+function recordSeen(userId, hash, avatarId, timestamp = Date.now()) {
+    if (!USER_ID_RE.test(userId) || !HASH_RE.test(hash)) return false;
+    const rec = sanitizeRecord({
+        hash,
+        timestamp,
+        avatarId,
+        format: hash.startsWith("a_") ? "gif" : "png",
+        size: 0,
+        hasBlob: false,
+        width: 0,
+        height: 0,
+    }, timestamp);
+    if (!rec) return false;
+
+    const entry = ensureEntry(userId);
+    const existing = entry.records.find(r => sameHash(r.hash, rec.hash));
+    if (existing) {
+        let changed = false;
+        if (rec.avatarId && existing.avatarId !== rec.avatarId) {
+            existing.avatarId = rec.avatarId;
+            changed = true;
+        }
+        if (rec.timestamp > existing.timestamp && entry.records[0] !== existing) {
+            existing.timestamp = rec.timestamp;
+            sortRecords(entry.records);
+            changed = true;
+        }
+        if (changed) {
+            markDirty();
+            updateProfileView(userId);
+        }
+        return changed;
+    }
+
+    entry.records.push(rec);
+    sortRecords(entry.records);
+    if (entry.records.length > MAX_RECORDS_PER_USER) entry.records.length = MAX_RECORDS_PER_USER;
+    markDirty();
+    updateProfileView(userId);
+    return true;
+}
+
+function setLastSeen(userId, at = Date.now()) {
+    if (!USER_ID_RE.test(userId)) return;
+    const entry = ensureEntry(userId);
+    if (Math.abs(entry.lastSeenAt - at) < 1000) return;
+    entry.lastSeenAt = at;
+    markDirty();
+}
+
+function shouldTrack(userId) {
+    if (!USER_ID_RE.test(userId)) return false;
+    if (selfId && userId === selfId) return Boolean(settings.trackSelf);
+    if (trackedSet.has(userId)) return true;
+    return Boolean(settings.trackFriends) && friendIds.has(userId);
+}
+
+function recordFromUser(user) {
+    if (!user || typeof user !== "object") return;
+    const userId = user.id;
+    if (typeof userId !== "string" || !USER_ID_RE.test(userId)) return;
+    if (!selfId && userId === phoenix.here?.()?.userId) selfId = userId;
+    if (!shouldTrack(userId)) return;
+    if (user.avatar === null) {
+        setLastSeen(userId);
+        return;
+    }
+    if (typeof user.avatar !== "string" || !HASH_RE.test(user.avatar)) return;
+    const hash = user.avatar.toLowerCase();
+    const entry = state.users[userId];
+    const newest = entry?.records[0];
+    if (newest && sameHash(newest.hash, hash)) {
+        setLastSeen(userId);
+        return;
+    }
+    recordSeen(userId, hash);
+    setLastSeen(userId);
+    logInfo(`Recorded avatar ${hash} for ${userId}`);
+}
+
+function setTracked(userId, on) {
+    if (!USER_ID_RE.test(userId)) return;
+    if (on) trackedSet.add(userId);
+    else trackedSet.delete(userId);
+    state.tracked = [...trackedSet];
+    markDirty();
+}
+
+function avatarUrl(userId, rec, size = 256) {
+    const ext = rec.format === "gif" ? "gif" : rec.format === "webp" ? "webp" : "png";
+    const base = rec.avatarId
+        ? `https://cdn.discordapp.com/avatars/${userId}/archived/${rec.avatarId}/${rec.hash}`
+        : `https://cdn.discordapp.com/avatars/${userId}/${rec.hash}`;
+    return `${base}.${ext}?size=${size}`;
+}
+
+function formatDate(timestamp) {
+    try {
+        return new Date(timestamp).toLocaleString("en-US", {
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+        });
+    } catch {
+        return new Date(timestamp).toISOString();
+    }
+}
+
+function deleteRecord(userId, hash) {
+    const entry = state.users[userId];
+    if (!entry) return;
+    const next = entry.records.filter(r => !sameHash(r.hash, hash));
+    if (next.length === entry.records.length) return;
+    if (next.length) entry.records = next;
+    else delete state.users[userId];
+    markDirty();
+    updateProfileView(userId);
+    toast("Avatar deleted");
+}
+
+function confirmDeleteRecord(userId, hash) {
+    Promise.resolve(phoenix.ui.choose({
+        title: "Delete avatar record?",
+        message: "This removes the record from your local history.",
+        options: [{ label: "Delete", danger: true }, { label: "Cancel" }],
+    })).then(picked => {
+        if (picked === 0) deleteRecord(userId, hash);
+    }).catch(err => logWarn("Delete confirmation failed", err));
+}
+
+async function apiGet(path) {
+    const res = await phoenix.discord.get(path);
+    if (!res) return null;
+    if (res.ok === false || (typeof res.status === "number" && res.status >= 400)) return null;
+    return res.json();
+}
+
+async function ensureSelf() {
+    if (selfId) return selfId;
+    try {
+        const here = phoenix.here?.();
+        if (here?.userId && USER_ID_RE.test(here.userId)) {
+            selfId = here.userId;
+            return selfId;
+        }
+    } catch { /* noop */ }
+    try {
+        const me = await apiGet("/users/@me");
+        if (me && typeof me.id === "string" && USER_ID_RE.test(me.id)) {
+            selfId = me.id;
+            recordFromUser(me);
+        }
+    } catch (err) {
+        logWarn("Failed to read current user", err);
+    }
+    return selfId;
+}
+
+async function refreshFriends(force = false) {
+    if (!settings.trackFriends) {
+        friendIds.clear();
+        friendsFetchedAt = 0;
+        return;
+    }
+    const now = Date.now();
+    if (!force && friendsFetchedAt && now - friendsFetchedAt < FRIENDS_REFRESH_MS) return;
+    try {
+        const list = await apiGet("/users/@me/relationships");
+        if (!Array.isArray(list)) return;
+        friendIds.clear();
+        for (const rel of list) {
+            if (rel && rel.type === 1 && rel.user && typeof rel.user.id === "string" && USER_ID_RE.test(rel.user.id)) {
+                friendIds.add(rel.user.id);
+            }
+        }
+        friendsFetchedAt = now;
+        for (const rel of list) {
+            if (rel && rel.type === 1 && rel.user) recordFromUser(rel.user);
+        }
+    } catch (err) {
+        logWarn("Failed to refresh friends list", err);
+    }
+}
+
+async function rememberUser(userId) {
+    if (typeof userId !== "string" || !USER_ID_RE.test(userId)) return;
+    try {
+        const user = await apiGet(userId === selfId ? "/users/@me" : `/users/${userId}`);
+        if (!user || user.id !== userId) {
+            toast("Failed to load user");
+            return;
+        }
+        if (typeof user.avatar !== "string" || !HASH_RE.test(user.avatar)) {
+            toast("No avatar to save");
+            return;
+        }
+        const changed = recordSeen(userId, user.avatar);
+        setLastSeen(userId);
+        updateProfileView(userId);
+        toast(changed ? "Avatar saved" : "Avatar already up to date");
+    } catch (err) {
+        logWarn("Failed to remember avatar", err);
+        toast("Failed to load avatar");
+    }
+}
+
+async function pullRecentFromServer() {
+    const me = await ensureSelf();
+    if (!me || !settings.trackSelf) return 0;
+    try {
+        const data = await apiGet("/users/@me/avatars");
+        const list = Array.isArray(data) ? data : data && Array.isArray(data.avatars) ? data.avatars : null;
+        if (!list) return 0;
+        let added = 0;
+        for (const item of list) {
+            if (!item || typeof item !== "object") continue;
+            const hash = item.storage_hash ?? item.hash;
+            if (typeof hash !== "string" || !HASH_RE.test(hash)) continue;
+            const avatarId = typeof item.id === "string" && AVATAR_ID_RE.test(item.id) ? item.id : undefined;
+            if (recordSeen(me, hash, avatarId)) added++;
+        }
+        if (added) setLastSeen(me);
+        return added;
+    } catch (err) {
+        logWarn("Failed to pull recent avatars", err);
+        return 0;
+    }
+}
+
+async function checkUserOnServer(userId) {
+    if (!shouldTrack(userId)) return;
+    try {
+        const user = await apiGet(`/users/${userId}`);
+        if (user && user.id === userId) recordFromUser(user);
+    } catch (err) {
+        logWarn(`Failed to check ${userId}`, err);
+    }
+}
+
+function sweepTargets() {
+    const ids = new Set();
+    if (settings.trackSelf && selfId) ids.add(selfId);
+    for (const id of trackedSet) ids.add(id);
+    if (settings.trackFriends) for (const id of friendIds) ids.add(id);
+    return [...ids].sort((a, b) => (state.users[a]?.lastSeenAt ?? 0) - (state.users[b]?.lastSeenAt ?? 0));
+}
+
+async function sweep() {
+    if (stopped || !settings.pollTracked) return;
+    await ensureSelf();
+    await refreshFriends();
+    const targets = sweepTargets();
+    for (const userId of targets) {
+        if (stopped) break;
+        if (!shouldTrack(userId)) continue;
+        await checkUserOnServer(userId);
+        await phoenix.sleep(400);
+    }
+}
+
+function exportHistory() {
+    return {
+        version: HISTORY_VERSION,
+        exportedAt: Date.now(),
+        users: state.users,
+        blobs: {},
+    };
+}
+
+function importHistory(raw) {
+    if (typeof raw !== "string" || !raw.trim()) return { imported: 0, error: "empty input" };
+    let parsed;
+    try { parsed = JSON.parse(raw); } catch { return { imported: 0, error: "invalid JSON" }; }
+    if (!parsed || typeof parsed !== "object" || parsed.version !== HISTORY_VERSION
+        || !parsed.users || typeof parsed.users !== "object" || Array.isArray(parsed.users)) {
+        return { imported: 0, error: "invalid avatar history file" };
+    }
+    const now = Date.now();
+    let imported = 0;
+    for (const [userId, recs] of Object.entries(parsed.users)) {
+        if (!USER_ID_RE.test(userId) || !Array.isArray(recs)) continue;
+        if (Object.keys(state.users).length >= MAX_USERS && !state.users[userId]) continue;
+        const entry = ensureEntry(userId);
+        for (const rawRec of recs) {
+            if (entry.records.length >= MAX_RECORDS_PER_USER) break;
+            const rec = sanitizeRecord(rawRec, now);
+            if (!rec || entry.records.some(r => sameHash(r.hash, rec.hash))) continue;
+            entry.records.push(rec);
+            imported++;
+        }
+        if (entry.records.length) sortRecords(entry.records);
+    }
+    if (imported) {
+        markDirty();
+        try { profileTab?.update?.(); } catch { /* noop */ }
+    }
+    return { imported, error: null };
+}
+
+function registerMenuAction(options) {
+    if (!phoenix.ui || typeof phoenix.ui.addMenuAction !== "function") return;
+    try {
+        menuRemovers.push(phoenix.ui.addMenuAction(options));
+    } catch (err) {
+        logWarn(`addMenuAction ${options.label} failed`, err);
+    }
+}
+
+function userIdFromMenu(ctx) {
+    const id = ctx?.userId ?? ctx?.id;
+    return typeof id === "string" && USER_ID_RE.test(id) ? id : null;
+}
+
+function isSelfMenu(ctx, id) {
+    return id != null && (id === (ctx?.currentUserId ?? selfId));
+}
+
+function registerUi() {
+    registerMenuAction({
+        target: "user",
+        label: "Remember current avatar",
+        priority: 20,
+        visible(ctx) { return userIdFromMenu(ctx) != null; },
+        onPress(ctx) {
+            const id = userIdFromMenu(ctx);
+            if (id) rememberUser(id);
+        },
+    });
+    registerMenuAction({
+        target: "user",
+        label: "Track avatar changes",
+        priority: 19,
+        visible(ctx) {
+            const id = userIdFromMenu(ctx);
+            if (!id || isSelfMenu(ctx, id) || trackedSet.has(id)) return false;
+            return !(settings.trackFriends && friendIds.has(id));
+        },
+        onPress(ctx) {
+            const id = userIdFromMenu(ctx);
+            if (!id) return;
+            setTracked(id, true);
+            rememberUser(id);
+            toast("Tracking avatar changes");
+        },
+    });
+    registerMenuAction({
+        target: "user",
+        label: "Stop tracking avatar changes",
+        priority: 19,
+        visible(ctx) {
+            const id = userIdFromMenu(ctx);
+            if (!id || isSelfMenu(ctx, id) || !trackedSet.has(id)) return false;
+            return !(settings.trackFriends && friendIds.has(id));
+        },
+        onPress(ctx) {
+            const id = userIdFromMenu(ctx);
+            if (!id) return;
+            setTracked(id, false);
+            toast("Stopped tracking avatar changes");
+        },
+    });
+    registerMenuAction({
+        target: "user",
+        label: "Sync recent avatars from Discord",
+        priority: 18,
+        visible(ctx) {
+            const id = userIdFromMenu(ctx);
+            return id != null && isSelfMenu(ctx, id);
+        },
+        onPress() {
+            if (!settings.trackSelf) {
+                toast("Self tracking is disabled");
+                return;
+            }
+            pullRecentFromServer()
+                .then(added => toast(added ? `AvatarHistory: ${added} avatar(s) restored` : "AvatarHistory: nothing new"))
+                .catch(() => toast("AvatarHistory: failed to sync recent avatars"));
+        },
+    });
+    registerMenuAction({
+        target: "user",
+        label: "Reset avatar history (all users)",
+        danger: true,
+        priority: 17,
+        visible(ctx) {
+            const id = userIdFromMenu(ctx);
+            return id != null && isSelfMenu(ctx, id);
+        },
+        onPress() {
+            Promise.resolve(phoenix.ui.choose({
+                title: "Reset avatar history",
+                message: "This erases the history of every user. It cannot be undone.",
+                options: [{ label: "Reset", danger: true }, { label: "Cancel" }],
+            })).then(picked => {
+                if (picked !== 0) return;
+                for (const key of Object.keys(state.users)) delete state.users[key];
+                trackedSet.clear();
+                state.tracked = [];
+                markDirty();
+                try { profileTab?.update?.(); } catch { /* noop */ }
+                toast("AvatarHistory: history cleared");
+            }).catch(err => logWarn("Reset confirmation failed", err));
+        },
+    });
+
+    if (phoenix.ui && typeof phoenix.ui.addProfileTab === "function") {
+        profileTab = phoenix.ui.addProfileTab({
+            title: "Avatar history",
+            priority: 50,
+            render(ctx) {
+                const userId = ctx?.userId;
+                if (!userId || !USER_ID_RE.test(userId)) {
+                    return [{ type: "text", text: "No user selected." }];
+                }
+                const entry = state.users[userId];
+                const recs = entry?.records ?? [];
+                if (!recs.length) {
+                    return [{ type: "text", title: "Avatar history", text: "No avatars recorded yet." }];
+                }
+                const blocks = [{
+                    type: "text",
+                    title: "Avatar history",
+                    text: `${recs.length} avatar${recs.length === 1 ? "" : "s"} recorded`,
+                }];
+                for (const rec of recs) {
+                    const url = avatarUrl(userId, rec);
+                    blocks.push({
+                        type: "entry",
+                        avatar: avatarUrl(userId, rec, 128),
+                        title: formatDate(rec.timestamp),
+                        subtitle: `${rec.hash}${rec.avatarId ? " · archived" : ""}`,
+                        text: rec.format.toUpperCase(),
+                        actions: [
+                            {
+                                label: "Copy URL",
+                                onPress() {
+                                    try {
+                                        phoenix.ui.copy(url);
+                                        toast("Avatar URL copied");
+                                    } catch { toast("Failed to copy avatar URL"); }
+                                },
+                            },
+                            {
+                                label: "Delete",
+                                danger: true,
+                                onPress() { confirmDeleteRecord(userId, rec.hash); },
+                            },
+                        ],
+                    });
+                }
+                return blocks;
+            },
+        });
+        if (profileTab) uiRemovers.push(profileTab);
+    }
+}
+
+function watchGateway(name, handler) {
+    try {
+        const sig = phoenix.gateway && phoenix.gateway[name];
+        if (!sig) return false;
+        phoenix.on(sig, payload => {
+            if (!settings.gatewaySync) return;
+            try { handler(payload); } catch (err) { logWarn(`gateway ${name} failed`, err); }
+        });
+        return true;
+    } catch (err) {
+        logWarn(`gateway ${name} registration failed`, err);
+        return false;
+    }
+}
+
+function registerGateway() {
+    watchGateway("userUpdate", payload => {
+        const user = payload?.user ?? payload;
+        if (user && typeof user.id === "string" && USER_ID_RE.test(user.id)) {
+            if (user.id === (phoenix.here?.()?.userId ?? selfId)) selfId = user.id;
+            recordFromUser(user);
+        }
+    });
+    watchGateway("messageCreate", payload => {
+        if (payload?.author) recordFromUser(payload.author);
+    });
+    watchGateway("guildMemberUpdate", payload => {
+        recordFromUser(payload?.user ?? payload?.member?.user);
+    });
+    for (const name of ["presenceUpdate", "presenceUpdates"]) {
+        watchGateway(name, payload => {
+            const updates = Array.isArray(payload?.updates) ? payload.updates : null;
+            if (updates) {
+                for (const update of updates) recordFromUser(update?.user);
+            } else {
+                recordFromUser(payload?.user ?? payload);
+            }
+        });
+    }
+}
+
+function wakePoll() {
+    reschedulePoll = true;
+}
+
+async function pollLoop() {
+    while (!stopped) {
+        reschedulePoll = false;
+        const seconds = Math.min(1800, Math.max(30, Number(settings.pollIntervalSeconds) || 300));
+        const end = Date.now() + seconds * 1000;
+        // Chunked sleep so a setting change wakes the loop within a second.
+        while (!stopped && !reschedulePoll && Date.now() < end) {
+            await phoenix.sleep(Math.min(1000, Math.max(50, end - Date.now())));
+        }
+        if (stopped) break;
+        if (reschedulePoll) continue;
+        if (settings.pollTracked) {
+            try { await sweep(); } catch (err) { logWarn("Sweep failed", err); }
+        }
+    }
+}
+
+async function flushLoop() {
+    while (!stopped) {
+        await phoenix.sleep(FLUSH_INTERVAL_MS);
+        if (stopped) break;
+        flushState();
+    }
+}
+
+async function bootstrap() {
+    await ensureSelf();
+    await refreshFriends(true);
+    if (settings.trackSelf) await pullRecentFromServer();
+    if (settings.pollTracked) await sweep();
+}
+
+phoenix.onUnload(() => {
+    stopped = true;
+    flushState();
+    for (const remove of [...uiRemovers, ...menuRemovers]) {
+        try { remove(); } catch { /* noop */ }
+    }
+});
+
+registerUi();
+registerGateway();
+
+bootstrap().catch(err => logWarn("AvatarHistory bootstrap failed", err));
+pollLoop().catch(err => logWarn("AvatarHistory poll loop failed", err));
+flushLoop().catch(err => logWarn("AvatarHistory flush loop failed", err));

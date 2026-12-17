@@ -4,11 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { useEffect, useRef, useState } from "@webpack/common";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "@webpack/common";
 
 import { buildAvatarUrlFallbacks, sizesCappedToNative } from "../cdnUrl";
 import { CDN_CHECK_TIMEOUT_MS } from "../config";
-import { AvatarRecord, getBlobObjectUrl } from "../store";
+import { AvatarRecord, fetchAvatarBlob, getBlobObjectUrl, releaseBlobObjectUrl } from "../store";
+import { markOwnRequest } from "../sync/ownRequests";
 import { unavailableAvatarDataUrl } from "./avatarPlaceholder";
 
 /** CDN sizes tried for a thumbnail, smallest first (it renders at ~96px). */
@@ -63,6 +64,11 @@ export function probeCandidates(urls: string[]): { result: Promise<string | null
         let started = 0;
         let inFlight = 0;
         let decided = false;
+        if (!urls.length) {
+            decided = true;
+            resolve(null);
+            return;
+        }
 
         // Also what cancel() runs: losers are cut off as soon as the winner is known,
         // rather than left to finish against a CDN that has already answered.
@@ -117,6 +123,7 @@ export function probeCandidates(urls: string[]): { result: Promise<string | null
                 timers.push(setTimeout(() => settle(i, false), CDN_CHECK_TIMEOUT_MS));
                 img.onload = () => settle(i, true);
                 img.onerror = () => settle(i, false);
+                markOwnRequest(urls[i]);
                 img.src = urls[i];
             }
         };
@@ -153,34 +160,81 @@ export function probeCandidates(urls: string[]): { result: Promise<string | null
 export function useAvatarImage(
     userId: string,
     rec: AvatarRecord,
-    sizes: number[]
+    sizes: number[],
+    options: { loadBlob?: boolean; repairMissing?: boolean; } = {}
 ): {
     src: string;
     onLoad(e: { currentTarget: HTMLImageElement }): void;
     onError(e: { currentTarget: HTMLImageElement }): void;
 } {
-    const fallbacks = buildAvatarUrlFallbacks(userId, rec.hash, rec.format, rec.avatarId, sizesCappedToNative(sizes, nativeSizeOf(rec)));
-    const placeholder = unavailableAvatarDataUrl(rec);
+    const loadBlob = options.loadBlob ?? true;
+    const repairMissing = options.repairMissing ?? true;
+    const nativeSize = nativeSizeOf(rec);
+    const fallbacks = useMemo(
+        () => buildAvatarUrlFallbacks(userId, rec.hash, rec.format, rec.avatarId, sizesCappedToNative(sizes, nativeSize)),
+        [userId, rec.hash, rec.format, rec.avatarId, nativeSize, sizes]
+    );
+    const placeholder = useMemo(
+        () => unavailableAvatarDataUrl(rec),
+        // The SVG only contains the record's timestamp; depending on the object
+        // identity would also recreate it on unrelated metadata patches.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [rec.timestamp]
+    );
 
-    const [shown, setShown] = useState(() => fallbacks[0]);
+    const localFirst = loadBlob && rec.hasBlob;
+    const [shown, setShown] = useState(() => localFirst ? placeholder : fallbacks[0]);
+    const sourceKey = fallbacks.join("\n");
+    const shouldLookupBlob = loadBlob && (rec.hasBlob || repairMissing);
+    const previousSourceKeyRef = useRef(sourceKey);
     const loadedRef = useRef(false);
     const erroredOnRef = useRef<string | null>(null);
     const startProbeRef = useRef<(() => void) | null>(null);
     const settleRef = useRef<(() => void) | null>(null);
     const hangTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const leasedRef = useRef(false);
+    const leasedRecRef = useRef<AvatarRecord | null>(null);
+
+    // The visible <img> is a plugin request too. Mark it before the periodic
+    // resource sweep can mistake its CDN entry for a passive observation.
+    // Layout effect runs in the same commit as the src change (before paint and
+    // typically before the browser records the resource startTime).
+    useLayoutEffect(() => {
+        if (shown.startsWith("https://cdn.discordapp.com/")) markOwnRequest(shown);
+    }, [shown]);
 
     useEffect(() => {
-        // A hasBlob update after an explicit repair should retry a placeholder,
-        // but must not restart the source chain for an already rendered image.
-        if (loadedRef.current) return;
+        // A hasBlob/dimension update after a successful render must not replace
+        // the image that is already on screen. Remember the new preferred source
+        // for future failures, but leave a loaded picture alone.
+        const sourceChanged = previousSourceKeyRef.current !== sourceKey;
+        previousSourceKeyRef.current = sourceKey;
+        if (loadedRef.current) {
+            // A rail thumb can load from CDN while inactive (`repairMissing`
+            // false) and become active later. Repair its missing local copy now
+            // without replacing the already-loaded image.
+            if (shouldLookupBlob && repairMissing && !rec.hasBlob) {
+                void fetchAvatarBlob(userId, rec).catch(() => null);
+            }
+            return;
+        }
+        // A record with a local copy starts on the placeholder until that copy
+        // resolves, so mounting a rail of stored avatars does not fire one CDN
+        // request per thumbnail just to replace it milliseconds later.
+        if (sourceChanged) setShown(localFirst ? placeholder : fallbacks[0]);
+        // This effect may run again after a metadata patch while no image has
+        // loaded yet. Drop the previous lookup's lease; the new one acquires
+        // its own. The unmount effect below owns the lease of a loaded image.
+        if (leasedRef.current && leasedRecRef.current) {
+            releaseBlobObjectUrl(userId, leasedRecRef.current);
+            leasedRef.current = false;
+            leasedRecRef.current = null;
+        }
         let cancelled = false;
         let probing = false;
         /** undefined = not settled yet (not the same as null = dead). */
         let cdn: string | null | undefined;
         let blob: string | null | undefined;
-        /** Set by onError; the probe waits on the blob lookup before it runs
-         * when the record is known to have a copy. */
-        let wantsCdn = false;
         let cancelProbe: (() => void) | null = null;
 
         loadedRef.current = false;
@@ -195,7 +249,7 @@ export function useAvatarImage(
                     // stored copy need not wait for the blob repair: it walks a
                     // subset of the probed URLs, so it can only rescue a record
                     // the probe already found alive (handled below).
-                    if (cdn === null && (!rec.hasBlob || blob === null)) return placeholder;
+                    if (cdn === null && (!shouldLookupBlob || !rec.hasBlob || blob === null)) return placeholder;
                     return prev;
                 }
                 if (best !== prev) return best;
@@ -228,10 +282,7 @@ export function useAvatarImage(
         // itself, and waiting on that would delay the probe precisely when the
         // CDN is dead and the chain is needed.
         const startProbe = () => {
-            if (rec.hasBlob && blob === undefined) {
-                wantsCdn = true;
-                return;
-            }
+            if (shouldLookupBlob && rec.hasBlob && blob === undefined) return;
             runProbe();
         };
 
@@ -239,13 +290,24 @@ export function useAvatarImage(
         startProbeRef.current = startProbe;
         settleRef.current = settle;
 
-        void getBlobObjectUrl(userId, rec).then(url => {
-            if (cancelled) return;
-            blob = url ?? null;
-            settle();
-            // The copy did not arrive — the probe was waiting on it.
-            if (wantsCdn && blob === null) runProbe();
-        });
+        if (shouldLookupBlob) {
+            void getBlobObjectUrl(userId, rec).catch(() => null).then(url => {
+                if (cancelled) {
+                    // The lookup may finish after unmount/replacement; it still owns
+                    // one lease.
+                    if (url) releaseBlobObjectUrl(userId, rec);
+                    return;
+                }
+                if (url) {
+                    leasedRef.current = true;
+                    leasedRecRef.current = rec;
+                }
+                blob = url ?? null;
+                settle();
+                // The copy did not arrive — the probe was waiting on it.
+                if (blob === null) startProbe();
+            });
+        }
 
         return () => {
             cancelled = true;
@@ -259,7 +321,19 @@ export function useAvatarImage(
         };
         // Retry when a download repairs a placeholder. The loadedRef guard
         // above keeps this from replacing an image that already rendered.
-    }, [userId, rec.hash, rec.hasBlob]);
+    }, [userId, rec.hash, rec.hasBlob, shouldLookupBlob, fallbacks, placeholder, sourceKey, localFirst]);
+
+    // A loaded image keeps its object URL lease for the whole component
+    // lifetime. Releasing it from the source-chain effect above would drop the
+    // lease on every metadata patch, allowing the LRU to revoke a URL that is
+    // still displayed.
+    useEffect(() => () => {
+        if (leasedRef.current && leasedRecRef.current) {
+            releaseBlobObjectUrl(userId, leasedRecRef.current);
+            leasedRef.current = false;
+            leasedRecRef.current = null;
+        }
+    }, [userId, rec.hash]);
 
     return {
         src: shown,

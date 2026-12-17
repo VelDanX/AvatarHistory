@@ -8,17 +8,12 @@ import { Logger } from "@utils/Logger";
 import { User } from "@vencord/discord-types";
 import { Constants, RelationshipStore, RestAPI, showToast, UserStore } from "@webpack/common";
 
-import {
-    AVATAR_ATTEMPT_LIMIT,
-    AVATAR_ATTEMPT_TTL_MS,
-    CDN_RETRY_DELAY_MS,
-    DEFAULT_POLL_INTERVAL_SECONDS,
-    GAP_FILL_STAGGER_MS
-} from "./config";
+import { avatarFormatsFor } from "./cdnUrl";
+import { AVATAR_ATTEMPT_LIMIT, AVATAR_ATTEMPT_TTL_MS, CDN_RETRY_DELAY_MS, DEFAULT_POLL_INTERVAL_SECONDS, GAP_FILL_STAGGER_MS, MAX_POLL_INTERVAL_MS, MIN_POLL_INTERVAL_MS } from "./config";
 import { autoPollIntervalMs, sweepTargetIds } from "./poll";
-import { settings } from "./settings";
+import { setPollSettingsListener, settings,setTrackSelfListener } from "./settings";
 import {
-    AvatarRecord,
+    buildAvatarRecord,
     fetchAvatarBlob,
     getHistory,
     getStoreGeneration,
@@ -32,25 +27,13 @@ import {
     trackedUsers
 } from "./store";
 import { BackgroundSync } from "./sync/bgSync";
-import { checkCdnExists, purgeInvalidRecords } from "./sync/cdn";
+import { checkCdnFormat, purgeInvalidRecords } from "./sync/cdn";
 import { pullRecentFromServer } from "./sync/recentSync";
 import { clearSeenAvatars } from "./sync/sniffer";
 
 const log = new Logger("AvatarHistory");
 
 let backgroundSync: BackgroundSync | null = null;
-
-function buildRecord(avatar: string): AvatarRecord {
-    return {
-        hash: avatar.toLowerCase(),
-        timestamp: Date.now(),
-        format: avatar.startsWith("a_") ? "gif" : "png",
-        size: 0,
-        hasBlob: false,
-        width: 0,
-        height: 0,
-    };
-}
 
 /**
  * Remembered attempts at recording a hash that is *not* in history yet. Only
@@ -62,6 +45,36 @@ function buildRecord(avatar: string): AvatarRecord {
  * cap an oldest-first one.
  */
 const avatarAttempts = new Map<string, number>();
+
+/**
+ * Users whose last REST check failed, with an exponential retry deadline.
+ * Without this, a deleted account or a transient failure stays at the head of
+ * every sweep (its `lastSeenAt` never advances) and starves the rest of the
+ * tracked set. The sweep filters these out until their deadline passes.
+ */
+const userRetryAfter = new Map<string, number>();
+const userFailureCount = new Map<string, number>();
+
+function delayedUserIds(now = Date.now()): (userId: string) => boolean {
+    return userId => {
+        const until = userRetryAfter.get(userId);
+        if (until != null && until > now) return false;
+        if (until != null) userRetryAfter.delete(userId);
+        return true;
+    };
+}
+
+function noteUserCheckOk(userId: string): void {
+    userRetryAfter.delete(userId);
+    userFailureCount.delete(userId);
+}
+
+function noteUserCheckFailed(userId: string): void {
+    const failures = (userFailureCount.get(userId) ?? 0) + 1;
+    userFailureCount.set(userId, failures);
+    const delay = Math.min(30 * 60_000, 30_000 * 2 ** Math.min(failures - 1, 6));
+    userRetryAfter.set(userId, Date.now() + delay);
+}
 
 function claimAvatarAttempt(userId: string, hash: string): boolean {
     const now = Date.now();
@@ -84,31 +97,56 @@ function claimAvatarAttempt(userId: string, hash: string): boolean {
     return true;
 }
 
+export function forgetAvatarAttempts(userId?: string, hash?: string): void {
+    if (userId == null) {
+        avatarAttempts.clear();
+        return;
+    }
+    if (hash) {
+        avatarAttempts.delete(`${userId}:${hash.toLowerCase()}`);
+        return;
+    }
+    const prefix = `${userId}:`;
+    for (const key of avatarAttempts.keys()) {
+        if (key.startsWith(prefix)) avatarAttempts.delete(key);
+    }
+}
+
+/** Forget every session-level "already handled" marker for a user. Called after
+ *  an explicit history deletion: otherwise a deleted avatar cannot be captured
+ *  again until the attempt TTL expires or the client restarts. */
+export function forgetAvatarEvidence(userId: string, hash?: string): void {
+    forgetAvatarAttempts(userId, hash);
+    clearSeenAvatars(userId, hash);
+}
+
 export async function recordUserAvatar(user: User): Promise<void> {
     if (!user.avatar) return;
     const generation = getStoreGeneration();
-    const rec = buildRecord(user.avatar);
+    const rec = buildAvatarRecord(user.avatar);
     const known = getHistory(user.id).some(r => sameHash(r.hash, rec.hash));
-    // checkCdnExists is tri-state: false = confirmed missing, null = inconclusive
-    // (record optimistically; purge cleans up later).
+    // checkCdnFormat is tri-state: false = confirmed missing, null = inconclusive
+    // (record optimistically; purge cleans up later). A string names the format
+    // that actually decoded, so it is stored instead of the preferred guess.
     let cdn = "known";
     if (!known) {
         // Claim before probing, or one dead hash turns every gateway event
         // from that user into a burst of CDN requests.
         if (!claimAvatarAttempt(user.id, rec.hash)) return;
-        const formats: Array<"png" | "gif" | "webp"> = rec.format === "gif" ? ["gif", "webp", "png"] : ["png", "webp", "gif"];
-        let ok = await checkCdnExists(user.id, rec.hash, formats);
+        const formats = avatarFormatsFor(rec.format);
+        let ok = await checkCdnFormat(user.id, rec.hash, formats);
         if (generation !== getStoreGeneration()) return;
         if (ok === false) {
             await new Promise(r => setTimeout(r, CDN_RETRY_DELAY_MS));
             if (generation !== getStoreGeneration()) return;
-            ok = await checkCdnExists(user.id, rec.hash, formats);
+            ok = await checkCdnFormat(user.id, rec.hash, formats);
             if (generation !== getStoreGeneration()) return;
         }
         if (ok === false) {
             log.info(`Skipped avatar ${rec.hash}: rejected by Discord (not on CDN)`);
             return;
         }
+        if (typeof ok === "string") rec.format = ok;
         cdn = ok === null ? "inconclusive" : "ok";
     }
     await recordAvatarSeen(user.id, rec);
@@ -119,7 +157,9 @@ export async function recordUserAvatar(user: User): Promise<void> {
     // "already known" path runs on every other gateway event of that user.
     if (!known) log.info(`Recorded avatar ${rec.hash} for ${user.id} (fmt=${rec.format}, cdn=${cdn})`);
     const newest = getHistory(user.id)[0];
-    if (newest) void fetchAvatarBlob(user.id, newest);
+    // The copy is already on disk; reading it back from IndexedDB on every
+    // event (CURRENT_USER_UPDATE fires for its own user) is pure churn.
+    if (newest && !newest.hasBlob) void fetchAvatarBlob(user.id, newest);
 }
 
 export function shouldTrack(userId: string): boolean {
@@ -133,25 +173,36 @@ export function shouldTrack(userId: string): boolean {
 }
 
 export function isAnyTrackingActive(): boolean {
-    return settings.store.trackSelf || settings.store.trackFriends || trackedUsers.size > 0;
+    if (settings.store.trackSelf || settings.store.trackFriends) return true;
+    const self = UserStore.getCurrentUser();
+    for (const id of trackedUsers) {
+        if (!self || id !== self.id) return true;
+    }
+    return false;
 }
 
 /** Background sweep interval, ms. Pure function of the settings: the Auto value
  *  is derived (poll.ts) and never written back, so `pollIntervalSeconds` stays
- *  the user's own number. Manual intervals are honoured as written — the user
- *  picked that number; only Auto yields to the gateway stream.
+ *  the user's own number. Manual intervals are clamped to the same 30 s – 30 min
+ *  safety range: the settings validator rejects outliers, but an older stored
+ *  value can still be unsafe and setTimeout overflows fire immediately.
  *  Exported for the startup config line in services.ts. */
 export function resolvePollIntervalMs(): number {
+    const clamp = (ms: number): number => Math.min(MAX_POLL_INTERVAL_MS, Math.max(MIN_POLL_INTERVAL_MS, ms));
     if (settings.store.pollIntervalMode === "manual") {
-        const seconds = settings.store.pollIntervalSeconds;
-        return (seconds > 0 ? seconds : DEFAULT_POLL_INTERVAL_SECONDS) * 1000;
+        const seconds = Number(settings.store.pollIntervalSeconds);
+        // Clamp manual values too: old stores can contain 0, Infinity or a
+        // value whose milliseconds overflow setTimeout (which fires almost
+        // immediately), turning the sweep into a request loop.
+        const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_POLL_INTERVAL_SECONDS;
+        return clamp(safeSeconds * 1000);
     }
-    return autoPollIntervalMs(settings.store.trackFriends, settings.store.gatewaySync);
+    return clamp(autoPollIntervalMs(settings.store.trackFriends, settings.store.gatewaySync));
 }
 
 async function getSweepIds(): Promise<string[]> {
     if (!settings.store.pollTracked) return [];
-    return sweepTargetIds(settings.store.trackFriends);
+    return sweepTargetIds(settings.store.trackFriends).filter(delayedUserIds());
 }
 
 export async function fillHistoryGaps(): Promise<void> {
@@ -166,7 +217,12 @@ export async function fillHistoryGaps(): Promise<void> {
         if (generation !== getStoreGeneration()) return;
         if (self && id === self.id) continue;
         const user = UserStore.getUser(id);
-        if (!user?.avatar) continue;
+        if (!user || user.avatar === undefined) continue;
+        if (user.avatar === null) {
+            // Default avatar = a confirmed current state, not "unknown".
+            setLastSeen(id);
+            continue;
+        }
         // Skipping the call (and the stagger) keeps startup free: 300ms per
         // already-known user is ~90s of no-op work on a 300-friend list.
         if (getHistory(id)[0]?.hash && sameHash(getHistory(id)[0].hash, user.avatar)) {
@@ -192,16 +248,20 @@ export async function resetAndResync(): Promise<void> {
     // right after the history it guarded was erased. resetAllHistory cannot
     // reach it (different module), so it is cleared here, next to the reset.
     avatarAttempts.clear();
+    userRetryAfter.clear();
+    userFailureCount.clear();
     // Same for the sniffer's dedupe set.
     clearSeenAvatars();
     showToast({ text: "AvatarHistory: history cleared", variant: "success" });
     if (settings.store.trackSelf && self) {
-        // resetAllHistory also cleared the tracked set — restore self.
-        await setTracked(self.id, true);
-        if (generation !== getStoreGeneration()) return;
+        // resetAllHistory also cleared the tracked set — no need to re-add self
+        // there: shouldTrack() decides self from trackSelf alone.
         const added = await pullRecentFromServer();
         if (generation !== getStoreGeneration()) return;
-        void purgeInvalidRecords(self.id);
+        void purgeInvalidRecords(self.id, undefined, rec => {
+            forgetAvatarAttempts(self.id, rec.hash);
+            clearSeenAvatars(self.id, rec.hash);
+        }).catch(e => log.warn("Post-reset purge failed", e));
         if (added) showToast({ text: `AvatarHistory: ${added} recent avatar(s) restored`, variant: "success" });
     }
 }
@@ -217,10 +277,28 @@ export async function checkUserOnServer(userId: string): Promise<boolean> {
         if (res?.status === 429) return onRateLimited(res);
 
         const user = res?.body ?? res;
-        if (!user || user.id !== userId || typeof user.avatar !== "string") return false;
+        if (!user || user.id !== userId || user.avatar === undefined) {
+            // A malformed 200 cannot confirm anything; back it off like a
+            // transport error so it does not monopolize every sweep.
+            noteUserCheckFailed(userId);
+            return false;
+        }
+        if (user.avatar === null) {
+            // Default avatar is a valid current state. Advancing the watermark
+            // keeps this user from permanently occupying the stale head of the
+            // queue.
+            noteUserCheckOk(userId);
+            setLastSeen(userId);
+            return false;
+        }
+        if (typeof user.avatar !== "string" || !user.avatar) {
+            noteUserCheckFailed(userId);
+            return false;
+        }
 
         const newest = getHistory(userId)[0];
         if (newest && sameHash(newest.hash, user.avatar)) {
+            noteUserCheckOk(userId);
             setLastSeen(userId);
             return false;
         }
@@ -230,6 +308,7 @@ export async function checkUserOnServer(userId: string): Promise<boolean> {
         // failing record, so a fire-and-forget rejection would slip past it
         // entirely and the sweep would report a clean batch.
         await recordUserIfChanged(user);
+        noteUserCheckOk(userId);
         return false;
     } catch (e) {
         // Discord's REST layer *rejects* on error statuses rather than resolving
@@ -238,6 +317,7 @@ export async function checkUserOnServer(userId: string): Promise<boolean> {
         const err = e as { status?: number; body?: { retry_after?: number; } } | undefined;
         if (generation !== getStoreGeneration()) return false;
         if (err?.status === 429) return onRateLimited(err);
+        noteUserCheckFailed(userId);
         // Re-throw: the caller (BackgroundSync) logs and counts it. Swallowing it
         // here made `Sweep done` report `0 error(s)` for a batch that had failed
         // entirely — seen live: 27/27 checks, "0 error(s)".
@@ -247,7 +327,12 @@ export async function checkUserOnServer(userId: string): Promise<boolean> {
 
 /** Shared 429 handling: pause the sweep instead of sleeping in the loop, and tell the caller to abandon the batch. */
 function onRateLimited(payload: { body?: { retry_after?: number; } }): true {
-    const waitSeconds = Math.min(Number(payload?.body?.retry_after ?? 5), 30);
+    const requested = Number(payload?.body?.retry_after);
+    // Respect Discord's retry_after, including fractional values; cap only an
+    // absurd deadline. A malformed value must not turn into a NaN pause.
+    const waitSeconds = Number.isFinite(requested) && requested > 0
+        ? Math.min(requested, 15 * 60)
+        : 5;
     backgroundSync?.pause(waitSeconds * 1000);
     return true;
 }
@@ -267,8 +352,16 @@ function onRateLimited(payload: { body?: { retry_after?: number; } }): true {
  * so callers are forced to notice whether there is anything to await.
  */
 export function recordUserIfChanged(user?: Partial<User>): Promise<void> | undefined {
-    if (!user || typeof user.id !== "string" || typeof user.avatar !== "string") return;
+    if (!user || typeof user.id !== "string") return;
+    if (user.avatar === undefined) return;
     if (!shouldTrack(user.id)) return;
+    // A live object with `avatar: null` confirms the default avatar. Keep the
+    // watermark current so the sweep does not keep re-checking this user.
+    if (user.avatar === null) {
+        setLastSeen(user.id);
+        return;
+    }
+    if (typeof user.avatar !== "string") return;
     const newest = getHistory(user.id)[0];
     if (newest && sameHash(newest.hash, user.avatar)) {
         setLastSeen(user.id);
@@ -277,17 +370,39 @@ export function recordUserIfChanged(user?: Partial<User>): Promise<void> | undef
     return recordUserAvatar(user as User);
 }
 
-export function startBackgroundSync(ready: Promise<void>): void {
+export function startBackgroundSync(ready: Promise<boolean>): void {
+    if (backgroundSync) return;
+    // Retry deadlines belong to one plugin session; a restart deserves a fresh
+    // attempt for every user.
+    userRetryAfter.clear();
+    userFailureCount.clear();
     backgroundSync = new BackgroundSync(
         ready,
         getSweepIds,
         checkUserOnServer,
         resolvePollIntervalMs,
     );
+    setPollSettingsListener(() => backgroundSync?.reschedule());
+    setTrackSelfListener(on => {
+        const self = UserStore.getCurrentUser();
+        if (!self) return;
+        if (on) {
+            if (self.avatar) {
+                void recordUserAvatar(self).catch(e =>
+                    log.warn("Enabling trackSelf: failed to record own avatar", e));
+            }
+        } else {
+            // Drop a stale self entry left by older versions.
+            void setTracked(self.id, false).catch(e =>
+                log.warn("Disabling trackSelf: failed to clean tracked set", e));
+        }
+    });
     backgroundSync.start();
 }
 
 export function stopBackgroundSync(): void {
+    setPollSettingsListener(null);
+    setTrackSelfListener(null);
     backgroundSync?.stop();
     backgroundSync = null;
 }

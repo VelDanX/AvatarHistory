@@ -6,18 +6,23 @@
 
 import { Logger } from "@utils/Logger";
 
-import { buildAvatarUrl } from "../cdnUrl";
+import { type AvatarFormat, avatarFormatsFor, buildAvatarUrl } from "../cdnUrl";
 import { CDN_CHECK_TIMEOUT_MS, CDN_CONTROL_TTL_MS, GAP_FILL_STAGGER_MS } from "../config";
-import { getHistory, getStoreGeneration, removeRecord } from "../store";
+import { AvatarRecord, getHistory, getStoreGeneration, removeRecord } from "../store";
+import { markOwnRequest } from "./ownRequests";
 
 const log = new Logger("AvatarHistory");
 
-const pendingCdnChecks = new Map<string, Promise<boolean | null>>();
+const pendingCdnChecks = new Map<string, Promise<CdnProbeResult>>();
+
+/** The format whose URL actually decoded, `false` for confirmed missing, `null`
+ *  for an inconclusive network result. */
+export type CdnProbeResult = AvatarFormat | false | null;
 
 export type CdnExistsChecker = (
     userId: string,
     hash: string,
-    formats: Array<"png" | "gif" | "webp">,
+    formats: AvatarFormat[],
     avatarId?: string
 ) => Promise<boolean | null>;
 
@@ -30,7 +35,14 @@ export const defaultCdnExistsChecker: CdnExistsChecker = (userId, hash, formats,
  * null = inconclusive (timeout, or the CDN itself is unreachable). On null the
  * recording flow records optimistically and the purge flow keeps the record.
  */
-export async function checkCdnExists(userId: string, hash: string, formats: Array<"png" | "gif" | "webp">, avatarId?: string): Promise<boolean | null> {
+export async function checkCdnExists(userId: string, hash: string, formats: AvatarFormat[], avatarId?: string): Promise<boolean | null> {
+    const result = await checkCdnFormat(userId, hash, formats, avatarId);
+    return typeof result === "string" ? true : result;
+}
+
+/** Like `checkCdnExists`, but also returns which format actually decoded so a
+ *  caller can store that format instead of assuming the preferred one exists. */
+export async function checkCdnFormat(userId: string, hash: string, formats: AvatarFormat[], avatarId?: string): Promise<CdnProbeResult> {
     // The format list belongs in the key: the same hash is probed with
     // different lists (tracking vs sniffer/purge) and the verdict follows
     // the list probed — a shared entry would hand one caller the other's.
@@ -64,6 +76,8 @@ const CDN_CONTROL_URL = "https://cdn.discordapp.com/embed/avatars/0.png";
 
 type ProbeResult = "ok" | "error" | "timeout";
 
+const ABORT_IMAGE_SRC = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
 /** Loads `url` through a throwaway `<img>`: CORS-free, and only a decodable
  *  image resolves. */
 function probeImage(url: string): Promise<ProbeResult> {
@@ -78,11 +92,15 @@ function probeImage(url: string): Promise<ProbeResult> {
             clearTimeout(state.timer);
             img.onload = null;
             img.onerror = null;
+            // A timeout leaves the request running in the background; abort it
+            // the same way probeCandidates does.
+            if (result !== "ok") img.src = ABORT_IMAGE_SRC;
             resolve(result);
         };
         state.timer = setTimeout(() => finish("timeout"), CDN_CHECK_TIMEOUT_MS);
         img.onload = () => finish("ok");
         img.onerror = () => finish("error");
+        markOwnRequest(url);
         img.src = url;
     });
 }
@@ -102,7 +120,7 @@ async function cdnReachable(): Promise<boolean> {
     return controlAlive;
 }
 
-export async function cdnAvatarExists(userId: string, hash: string, formats: Array<"png" | "gif" | "webp">, avatarId?: string): Promise<boolean | null> {
+export async function cdnAvatarExists(userId: string, hash: string, formats: AvatarFormat[], avatarId?: string): Promise<CdnProbeResult> {
     const startedAt = Date.now();
     // One line per verdict instead of one per URL: a check can walk up to six
     // URL shapes, and this is what tells "CDN said no" from "network said no".
@@ -117,7 +135,7 @@ export async function cdnAvatarExists(userId: string, hash: string, formats: Arr
             const probe = await probeImage(url);
             if (probe === "ok") {
                 verdict("exists");
-                return true;
+                return fmt;
             }
             // Timeout is inconclusive on its own, and so is `error` while the
             // control asset is failing too — never call a flaky network "missing".
@@ -132,7 +150,11 @@ export async function cdnAvatarExists(userId: string, hash: string, formats: Arr
     return false;
 }
 
-export async function purgeInvalidRecords(userId: string, checker: CdnExistsChecker = defaultCdnExistsChecker): Promise<number> {
+export async function purgeInvalidRecords(
+    userId: string,
+    checker: CdnExistsChecker = defaultCdnExistsChecker,
+    onRemoved?: (rec: AvatarRecord) => void
+): Promise<number> {
     const generation = getStoreGeneration();
     const recs = getHistory(userId).filter(r => !r.hasBlob);
     let removed = 0;
@@ -146,7 +168,7 @@ export async function purgeInvalidRecords(userId: string, checker: CdnExistsChec
         if (paced) await new Promise(r => setTimeout(r, GAP_FILL_STAGGER_MS));
         if (generation !== getStoreGeneration()) break;
         paced = true;
-        const formats: Array<"png" | "gif" | "webp"> = rec.format === "gif" ? ["gif", "webp"] : ["png", "webp", "gif"];
+        const formats = avatarFormatsFor(rec.format);
         // Only remove on a definitively negative check — never drop a valid
         // record over a flaky network.
         const verdict = await checker(userId, rec.hash, formats, rec.avatarId);
@@ -154,6 +176,7 @@ export async function purgeInvalidRecords(userId: string, checker: CdnExistsChec
         if (verdict !== false) continue;
         if (await removeRecord(userId, rec)) {
             removed++;
+            onRemoved?.(rec);
             log.info(`Removed invalid avatar ${rec.hash} for ${userId}`);
         }
     }

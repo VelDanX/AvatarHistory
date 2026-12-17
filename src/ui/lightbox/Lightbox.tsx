@@ -28,6 +28,7 @@ import {
     setTracked,
     useTrackedUsers
 } from "../../store";
+import { forgetAvatarEvidence } from "../../tracking";
 import { recordCdnSize, STAGE_SIZES, useAvatarImage } from "../useAvatarImage";
 import { applyAvatar, downloadAvatar, rememberCurrentAvatar } from "./actions";
 import { AvatarRail } from "./AvatarRail";
@@ -53,6 +54,15 @@ function ArrowWithTail({ dir }: { dir: "left" | "right" }) {
             <path d="M2.5 8h11" stroke="currentColor" strokeWidth={2} strokeLinecap="round" />
         </svg>
     );
+}
+
+const activeClosers = new Set<() => void>();
+
+/** Closes every open avatar lightbox (called on plugin stop, before blob URLs are revoked). */
+export function closeAvatarLightbox(): void {
+    const closers = [...activeClosers];
+    activeClosers.clear();
+    for (const close of closers) close();
 }
 
 export function openAvatarLightbox(userId: string, initialIndex = 0): void {
@@ -223,7 +233,7 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange }
                 ref={imgRef}
                 className={cl("lb-img", zoomed && "zoomed", panning && "panning")}
                 src={src}
-                alt="avatar"
+                alt={`Avatar from ${new Date(rec.timestamp).toLocaleString()}`}
                 draggable={false}
                 style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` }}
                 onDoubleClick={onDoubleClick}
@@ -231,6 +241,7 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange }
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerCancel={onPointerUp}
+                onLostPointerCapture={onPointerUp}
                 onLoad={onLoad}
                 onError={onError}
                 onContextMenu={onContextMenu}
@@ -241,6 +252,12 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange }
 
 function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; initialIndex: number; modalProps: RenderModalProps }) {
     const { onClose } = modalProps;
+    useEffect(() => {
+        activeClosers.add(onClose);
+        return () => {
+            activeClosers.delete(onClose);
+        };
+    }, [onClose]);
     const {
         recs,
         rec,
@@ -295,7 +312,10 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
         setDeleteTarget(null);
         if (!target) return;
         try {
-            if (await removeRecord(userId, target)) showToast({ text: "Avatar deleted", variant: "success" });
+            if (await removeRecord(userId, target)) {
+                forgetAvatarEvidence(userId, target.hash);
+                showToast({ text: "Avatar deleted", variant: "success" });
+            }
         } catch {
             showToast({ text: "Failed to delete avatar", variant: "critical" });
         }
@@ -305,6 +325,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
         setConfirmClear(false);
         try {
             await clearUserHistory(userId);
+            forgetAvatarEvidence(userId);
             showToast({ text: "History cleared", variant: "success" });
         } catch {
             showToast({ text: "Failed to clear history", variant: "critical" });
@@ -312,8 +333,12 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
     };
 
     const handleRememberCurrent = async (): Promise<void> => {
-        if (await rememberCurrentAvatar(userId)) showToast({ text: "Avatar saved", variant: "success" });
-        else showToast({ text: "No avatar to save", variant: "critical" });
+        try {
+            if (await rememberCurrentAvatar(userId)) showToast({ text: "Avatar saved", variant: "success" });
+            else showToast({ text: "No avatar to save", variant: "critical" });
+        } catch {
+            showToast({ text: "Failed to remember avatar", variant: "critical" });
+        }
     };
 
     const handleApplyAvatar = async (): Promise<void> => {
@@ -346,7 +371,9 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
         const actual = stageSource?.hash === rec.hash && stageSource.url.startsWith("https://cdn.discordapp.com/")
             ? stageSource.url
             : cdnUrl;
-        void copyWithToast(actual, "Avatar URL copied");
+        void copyWithToast(actual, "Avatar URL copied").catch(() => {
+            showToast({ text: "Failed to copy avatar URL", variant: "critical" });
+        });
     };
 
     const imageMenuDeps = {
