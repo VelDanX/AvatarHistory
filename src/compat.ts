@@ -8,8 +8,8 @@
  * Small host-detection helpers shared by the DOM/performance integrations.
  * Keeping these checks in one place makes it explicit which parts of the
  * plugin need a browser/webview host (Equicord today) and which ones only
- * need a generic JavaScript runtime (relevant for a Sunbird/Discord Phoenix
- * port, where `document`/`MutationObserver`/`performance` are not present).
+ * need a generic JavaScript runtime (relevant for a future Discord Phoenix
+ * host, where `document`/`MutationObserver`/`performance` are not present).
  */
 
 export function hasDomSnapshot(): boolean {
