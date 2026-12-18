@@ -1,13 +1,51 @@
-# Porting notes: Equicord/Vencord, Sunbird and Discord Phoenix
+# Porting notes: Discord Phoenix (native Rust client)
 
-The plugin is intentionally split along host boundaries so the same history
-model can be reused if Vencord or Equicord gets a Discord Phoenix host later,
-not only through Sunbird's JavaScript runtime.
+Research snapshot: 2026-12-18. This plugin (the Equicord/Vencord web build) is
+the reference implementation. The host-independent parts below are reusable if
+Vencord or Equicord gains a Phoenix host. This plugin remains the reference
+implementation.
 
-## Host-independent core
+## How the ecosystem currently ports mods to Phoenix
 
-These modules contain no `@webpack`, React, DOM or `phoenix` references and are
-the reusable part for any future host adapter:
+- **Equicord-2 (`Equicord/Equicord-2`, `dev` branch)** is the real Equicord
+  Phoenix port: a native Rust loader injected into Phoenix with an embedded
+  QuickJS bridge that runs TypeScript plugins from `plugins/<name>/index.ts`.
+  Plugins look like Equicord plugins (`definePlugin`, `definePluginSettings`,
+  `@api/*`, `@utils/*`), backed by an `equicord` global typed in
+  `crates/equicord-loader/equicord.d.ts`:
+  - **No Webpack/React/DOM/Flux.** UI is a declarative `UiNode` tree
+    (`stack`, `row`, `card`, `scroll`, `text`, `button`, `image`, `avatar`,
+    `input`, etc.) used by `openModal`, `COMPONENT` settings and
+    `renderProfileSection`/`addProfileSection`; context menus are row lists.
+  - **State and APIs:** `@api/DataStore` (JSON KV store), `definePluginSettings`
+    (same option types as Equicord, including `COMPONENT` with `render() ->
+    UiNode` and `onAction`), `RestAPI`, gateway listeners/interceptors,
+    `UserStore`/`RelationshipStore`/`PresenceStore`/etc. stores, `@api/Files`
+    (`pickJson`/`saveJson`), context menus, commands, notifications, styles.
+  - **Platform status (README/docs at snapshot):** Windows is furthest along;
+    Linux has plugins, gateway events and settings pages, but message hooks,
+    REST, toasts, typing hook and devtools are not ported yet; macOS only
+    attaches. A plugin that needs missing hook/API support requires Rust work
+    in the loader first (`@utils/native` exports an optional native function).
+  - Phoenix plugins cannot be copied 1:1 from Equicord web: only what the
+    loader exposes is available; DOM/Webpack/React/Canvas patching is
+    unsupported.
+- **Vencord upstream** has no official Phoenix support: the feature request
+  (Vendicated/Vencord#4890) was closed as "no"; a community PR (#4893,
+  experimental Windows native Phoenix target) was closed unmerged. Community
+  options are local HTTPS proxy mods (e.g. Ashcord, Ferrocord — traffic-only,
+  no UI), native loaders (e.g. EndcordPhoenix, InfCord, Phencord), and
+  Sunbird JS plugins with Equicord compatibility shims/ported subsets
+  (e.g. Sablinova/equicord-sunbird, ShinyUmbreonn/sunbird-equicord-plugins).
+- **Sunbird** (`sunbird-tools/sunbird`) runs JavaScript plugins in QuickJS via a
+  `phoenix` object (`crates/runtime/phoenix.d.ts`), and Rust plugins as WASM.
+  It has an optional plugin UI (`addProfileTab`, `addUserPanel`, etc.) but no
+  DOM/binary fetch; compatibility shims map a subset of Equicord APIs onto it.
+
+## Host-independent core of this plugin
+
+These modules contain no `@webpack`, React, DOM or host-specific references and
+can be bundled into a future Equicord-2/Vencord-Phoenix plugin:
 
 - `src/cdnUrl.ts` — Discord CDN URLs, format fallback order and size buckets.
 - `src/config.ts` — limits, budgets, timeouts, intervals.
@@ -19,46 +57,52 @@ the reusable part for any future host adapter:
 - `src/sync/ownRequests.ts` — own-request ledger (clock via `src/compat.ts`).
 - `src/compat.ts` — host feature detection and timer/monotonic helpers.
 
-The export JSON format and IndexedDB keys are documented in the main README;
-the Sunbird port stores the same `AvatarRecord` / `users` shape in
-`phoenix.storage` (`state` key).
+Useful directly on Equicord-2:
 
-## Host adapter boundary
+- `@api/DataStore` has the same role as the web plugin's DataStore for JSON
+  records (`vc-avh-history`, `vc-avh-tracked`); verify binary/blob storage
+  limits before porting local image copies.
+- `definePluginSettings` keeps `OptionType`/`store` semantics, so most settings
+  and migration logic carry over; `COMPONENT` becomes `render() -> UiNode` and
+  `onAction` instead of React.
+- `@utils/modal` `openModal({ title, body, footer, onAction })` accepts a
+  `UiNode` tree with `scroll`, `row`, `card`, `image`, `avatar` and buttons —
+  enough to rebuild the lightbox + thumbnail rail instead of the web React
+  modal. `confirmAction` replaces `Alerts.show`.
+- `addProfileSection(id, render, priority)` returns `UiNode` (avatar/row/card),
+  which maps to the profile section preview; context menus use
+  `contextMenus: { "user-context"(children, ctx) { ... } }` and rows with
+  `onClick`, replacing Vencord menu items.
+- `RestAPI` + gateway events replace `RestAPI`/`FluxDispatcher` for
+  `/users/:id`, `/users/@me/avatars`, `PATCH /users/@me` and live events once
+  the host exposes them (currently Windows-first on Equicord-2).
 
-Everything below is host-specific and should be implemented by an adapter
-rather than duplicated in the core:
+What needs a host adapter or native work:
 
-| Capability | Equicord/Vencord (web) | Sunbird (Phoenix) | Future Vencord/Equicord on Phoenix |
-| --- | --- | --- | --- |
-| Events | `FluxDispatcher` (`USER_UPDATE`, `GUILD_MEMBER_UPDATE`, `MESSAGE_CREATE`, `PRESENCE_UPDATES`) | `phoenix.gateway` + `phoenix.on` | Adapter from the Phoenix host's event bus into the same "avatar seen" callback |
-| REST | `RestAPI.get` / `patch` | `phoenix.discord.get` (read) | Host HTTP client; same endpoints (`/users/:id`, `/users/@me/avatars`, `PATCH /users/@me`) |
-| Persistent state | `@api/DataStore` (IndexedDB) + blob keys | `phoenix.storage` JSON | KV store; blobs if the host exposes binary storage |
-| Settings | `definePluginSettings` + React components | `phoenix.settings.define` | Host settings schema + optional custom settings page |
-| Profile UI | `ProfileSectionsAPI` React section + lightbox modal | `phoenix.ui.addProfileTab` blocks + `addUserPanel` mini viewer | Profile section/tab or native page; lightbox/rail primitives |
-| Menus | Context menu patches | `phoenix.ui.addMenuAction` | Host context menu adapter |
-| Image handling | `<img>`, `Blob`, object URLs, canvas, IndexedDB blobs | CDN image URLs only (no binary fetch/FS) | Host image cache if available; otherwise URL-only history |
-| Passive DOM capture | `MutationObserver` + `performance` resource timing | none (QuickJS has no DOM) | Only if the host exposes DOM/resource events; otherwise gateway + REST sweep |
+| Capability | Equicord/Vencord web | Equicord-2 / Phoenix |
+| --- | --- | --- |
+| Events | `FluxDispatcher` (`USER_UPDATE`, `GUILD_MEMBER_UPDATE`, `MESSAGE_CREATE`, `PRESENCE_UPDATES`) | gateway manifest hooks / `addGatewayListener` (event coverage depends on loader; raw Discord payloads) |
+| REST | `RestAPI.get` / `patch` | `RestAPI` (Windows only at snapshot on Equicord-2; Linux not ported yet) |
+| Persistent state | IndexedDB DataStore + blob keys | `@api/DataStore` JSON store; blob/binary support to verify; fallback metadata-only history |
+| Settings | `definePluginSettings` + React components | same API; `COMPONENT` returns `UiNode` tree |
+| Profile UI | React section + lightbox modal | `UiNode` profile section + `openModal` lightbox/rail (`image`/`avatar`/`row`/`scroll`/buttons) |
+| Menus | Context menu patches | `contextMenus` patches with row objects |
+| Image handling | `<img>`, `Blob`, object URLs, canvas (webp→png), IndexedDB blobs | CDN URLs in `image`/`avatar` nodes; `fetch`/binary+canvas/set-avatar require loader support or native function |
+| Passive DOM capture | `MutationObserver` + `performance` resource timing | none (native client, no DOM); gateway + REST sweep only |
 
-## Current ports
+## Suggested port order to Equicord-2
 
-- **Equicord/Vencord (web):** the TypeScript plugin in `src/` + `index.tsx`,
-  built through the Equicord build. Host-bound imports are `@webpack/common`,
-  `@api/DataStore`, `@api/Settings`, `@api/ProfileSections`, React/DOM/CSS.
-- **Sunbird:** `phoenix/avatarHistory.js` standalone JS with the `// @...`
-  manifest; uses only `phoenix` API. It keeps metadata history, gateway/REST
-  tracking, profile tab (lightbox + rail), desktop `addUserPanel` viewer,
-  settings buttons, JSON export/import; local blobs and set-as-avatar are
-  omitted because Sunbird JS has no binary response/filesystem access.
-- **Future Vencord/Equicord Phoenix host:** if it runs TypeScript/JS plugins,
-  bundle the host-independent core above with a thin adapter that provides the
-  capabilities in the table. If it ports plugins to Rust, the record model,
-  storage/export format and polling/CDN rules above are the specification.
-
-## Compatibility guards
-
-The Sunbird adapter feature-detects optional APIs so older Phoenix/Sunbird
-builds do not crash: `phoenix.here?()`, `discord.me()`, `ui.addUserPanel`,
-`ui.addProfileTab`, `ui.addMenuAction`, `ui.choose`, `ui.copy`, `onUnload` and
-optional gateway events. The Equicord adapter guards DOM/performance/timers via
-`src/compat.ts` and `src/sync/sniffer.ts` so the core can load in a narrower
-runtime without DOM support.
+1. Reuse the pure core (record model, CDN URLs, poll math, import validation)
+   and bundle it as a plugin under `plugins/avatarHistory/index.ts` using
+   Equicord-2's `definePlugin`; keep `isVencord: true`/`isModified` flags only
+   if rules require them.
+2. Port settings via `definePluginSettings`; replace React settings widgets and
+   the lightbox/rail with `UiNode` trees in `COMPONENT`/`openModal`.
+3. Wire gateway listeners and `RestAPI` sweep/recent sync; guard missing
+   platform features (REST/fetch are Windows-first at snapshot) and keep the
+   DOM sniffer Equicord-web-only.
+4. Add local image copies / set-as-avatar only if Equicord-2 exposes binary
+   DataStore/fetch or add a small Rust native function for saving a base64 data
+   URL / PATCH avatar.
+5. Test on a running Equicord-2 Phoenix build before claiming support; current
+   status is research only.

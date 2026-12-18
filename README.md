@@ -112,15 +112,6 @@ Then follow the [official Vencord custom plugins guide](https://docs.vencord.dev
 - GitHub: <https://github.com/VelDanX/AvatarHistory>
 - Codeberg: <https://codeberg.org/VelDanX/AvatarHistory>
 
-## Discord Phoenix (Sunbird)
-
-A standalone Sunbird port for Discord Phoenix (the native Rust client) lives in
-[`phoenix/avatarHistory.js`](phoenix/avatarHistory.js); see
-[`phoenix/README.md`](phoenix/README.md) for install steps and differences
-(metadata history + profile/menu UI; no local blobs or set-as-avatar yet).
-Host-independent modules and adapter boundaries for a future Vencord/Equicord
-Phoenix port are documented in [`docs/PORTING.md`](docs/PORTING.md).
-
 ## Data storage
 
 All data stays local (IndexedDB via Vencord's DataStore). Nothing is synced to the cloud.
@@ -307,13 +298,6 @@ git clone https://codeberg.org/VelDanX/AvatarHistory src/userplugins/avatarHisto
 
 - GitHub: <https://github.com/VelDanX/AvatarHistory>
 - Codeberg: <https://codeberg.org/VelDanX/AvatarHistory>
-
-## Discord Phoenix (Sunbird)
-
-Отдельный порт под Sunbird для Discord Phoenix (нативный Rust-клиент) лежит в
-[`phoenix/avatarHistory.js`](phoenix/avatarHistory.js); подробности установки и
-отличий — в [`phoenix/README.md`](phoenix/README.md) (история метаданных + UI в
-профиле/меню; локальных копий картинок и установки аватара пока нет).
 
 ## Где хранятся данные
 
