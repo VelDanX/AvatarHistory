@@ -82,8 +82,8 @@ const settings = phoenix.settings.define({
         title: "Sync recent avatars from Discord",
         onPress() {
             pullRecentFromServer()
-                .then(added => phoenix.ui.toast(added ? `AvatarHistory: ${added} avatar(s) restored` : "AvatarHistory: nothing new"))
-                .catch(() => phoenix.ui.toast("AvatarHistory: failed to sync recent avatars"));
+                .then(added => toast(added ? `AvatarHistory: ${added} avatar(s) restored` : "AvatarHistory: nothing new"))
+                .catch(() => toast("AvatarHistory: failed to sync recent avatars"));
         },
     },
     openLightbox: {
@@ -105,9 +105,9 @@ const settings = phoenix.settings.define({
         onPress() {
             try {
                 phoenix.ui.copy(JSON.stringify(exportHistory()));
-                phoenix.ui.toast("AvatarHistory: history JSON copied");
+                toast("AvatarHistory: history JSON copied");
             } catch {
-                phoenix.ui.toast("AvatarHistory: export failed");
+                toast("AvatarHistory: export failed");
             }
         },
     },
@@ -116,7 +116,7 @@ const settings = phoenix.settings.define({
         title: "Import history from the text field above",
         onPress() {
             const result = importHistory(settings.importJson || "");
-            phoenix.ui.toast(result.error
+            toast(result.error
                 ? `AvatarHistory: import failed (${result.error})`
                 : result.imported
                     ? `AvatarHistory: imported ${result.imported} record(s)`
@@ -153,6 +153,30 @@ function logWarn(message, err) {
 }
 function toast(message) {
     try { phoenix.ui.toast(String(message)); } catch { /* noop */ }
+}
+
+/** Phoenix reports desktop systems by OS name on some builds, "desktop" on others. */
+function isDesktopPlatform() {
+    const platform = phoenix.platform;
+    return platform === "desktop" || platform === "windows" || platform === "linux" || platform === "macos";
+}
+
+function isSessionPendingError(err) {
+    const text = String(err && err.message ? err.message : err);
+    return /has not made an API request|no session/i.test(text);
+}
+
+function chooseDialog(options) {
+    if (!phoenix.ui || typeof phoenix.ui.choose !== "function") return Promise.resolve(-1);
+    try {
+        return Promise.resolve(phoenix.ui.choose(options)).catch(err => {
+            logWarn("Dialog failed", err);
+            return -1;
+        });
+    } catch (err) {
+        logWarn("Dialog failed", err);
+        return Promise.resolve(-1);
+    }
 }
 
 function sameHash(a, b) {
@@ -484,11 +508,11 @@ function deleteRecord(userId, hash) {
 }
 
 function confirmDeleteRecord(userId, hash) {
-    Promise.resolve(phoenix.ui.choose({
+    chooseDialog({
         title: "Delete avatar record?",
         message: "This removes the record from your local history.",
         options: [{ label: "Delete", danger: true }, { label: "Cancel" }],
-    })).then(picked => {
+    }).then(picked => {
         if (picked === 0) deleteRecord(userId, hash);
     }).catch(err => logWarn("Delete confirmation failed", err));
 }
@@ -613,7 +637,8 @@ async function pullRecentFromServer() {
         if (added) setLastSeen(me);
         return added;
     } catch (err) {
-        logWarn("Failed to pull recent avatars", err);
+        if (isSessionPendingError(err)) logDebug("Recent avatars need the API session; will retry");
+        else logWarn("Failed to pull recent avatars", err);
         return 0;
     }
 }
@@ -624,7 +649,8 @@ async function checkUserOnServer(userId) {
         const user = await apiGet(`/users/${userId}`);
         if (user && user.id === userId) recordFromUser(user);
     } catch (err) {
-        logWarn(`Failed to check ${userId}`, err);
+        if (isSessionPendingError(err)) logDebug(`Check ${userId} waiting for API session`);
+        else logWarn(`Failed to check ${userId}`, err);
     }
 }
 
@@ -716,7 +742,7 @@ function registerUi() {
             const id = userIdFromMenu(ctx);
             if (!id) return;
             openViewer(id, 0);
-            if (phoenix.platform !== "desktop") {
+            if (!isDesktopPlatform()) {
                 toast("AvatarHistory: open the Avatar history tab in this profile");
             }
         },
@@ -792,11 +818,11 @@ function registerUi() {
             return id != null && isSelfMenu(ctx, id);
         },
         onPress() {
-            Promise.resolve(phoenix.ui.choose({
+            chooseDialog({
                 title: "Reset avatar history",
                 message: "This erases the history of every user. It cannot be undone.",
                 options: [{ label: "Reset", danger: true }, { label: "Cancel" }],
-            })).then(picked => {
+            }).then(picked => {
                 if (picked !== 0) return;
                 for (const key of Object.keys(state.users)) delete state.users[key];
                 trackedSet.clear();
@@ -995,21 +1021,38 @@ async function flushLoop() {
 async function bootstrap() {
     // At launch Phoenix can still be before its first API request; walk to
     // READY/first request instead of waiting a full poll interval.
-    for (let attempt = 0; attempt < 8 && !stopped && !await ensureSelf(); attempt++) {
+    for (let attempt = 0; attempt < 15 && !stopped && !await ensureSelf(); attempt++) {
         await phoenix.sleep(1000);
     }
+    // `discord.me()` can answer from cache before the app's first HTTP request;
+    // wait for a real GET before pulling recents or sweeping.
+    for (let attempt = 0; attempt < 15 && !stopped; attempt++) {
+        try {
+            await apiGet("/users/@me");
+            break;
+        } catch (err) {
+            if (!isSessionPendingError(err)) {
+                logDebug("Startup API check failed: " + err);
+                break;
+            }
+            await phoenix.sleep(1000);
+        }
+    }
+    if (stopped) return;
     await refreshFriends(true);
     if (settings.trackSelf) await pullRecentFromServer();
     if (settings.pollTracked) await sweep();
 }
 
-phoenix.onUnload(() => {
-    stopped = true;
-    flushState();
-    for (const remove of [...uiRemovers, ...menuRemovers]) {
-        try { remove(); } catch { /* noop */ }
-    }
-});
+if (typeof phoenix.onUnload === "function") {
+    phoenix.onUnload(() => {
+        stopped = true;
+        flushState();
+        for (const remove of [...uiRemovers, ...menuRemovers]) {
+            try { remove(); } catch { /* noop */ }
+        }
+    });
+}
 
 registerUi();
 registerGateway();

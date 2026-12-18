@@ -18,6 +18,24 @@ Permissions requested in the header: `gateway` (gateway events) and
 images are loaded from `cdn.discordapp.com`, which Sunbird allows without the
 `http` permission.
 
+## Compatibility
+
+The port is written against Sunbird's documented `phoenix` API and guards
+optional pieces used on newer builds: `phoenix.here()` falls back to
+`phoenix.discord.me()` / `GET /users/@me`; optional gateway events
+(`guildMemberUpdate`, `guildMembersChunk`, `presenceUpdate`) are only hooked
+when the running build exposes them; `addProfileTab`, `addMenuAction`,
+`addUserPanel`, `choose`, `copy` and `onUnload` are feature-detected. Older
+builds without `ui.addUserPanel` still get the profile tab/page viewer and
+rail; without `ui.choose` destructive confirmations cancel instead of
+throwing. The plugin needs the core JS API: `gateway` events, `discord` GET,
+`storage`, `settings`, `ui`, `on`, `platform` and `sleep`.
+
+API-session readiness is handled on startup: `phoenix.discord.me()` may answer
+from cache before Phoenix has made its first HTTP request, so bootstrap waits
+for a real `GET /users/@me` before pulling recents or sweeping, and a delayed
+session is downgraded to a debug retry instead of a warning.
+
 ## What works in this port
 
 - Passive recording from gateway events (`userUpdate`, `messageCreate`; plus
