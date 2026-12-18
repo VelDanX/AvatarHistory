@@ -22,7 +22,7 @@ import {
     syncRecentNow
 } from "./tracking";
 import type { KnownUser } from "./tracking";
-import { closeAvatarHistoryModal, confirmResetHistory, handleExtensionClick, renderProfileSection } from "./ui";
+import { closeAvatarHistoryModal, confirmResetHistory, handleExtensionClick, openAvatarHistoryModal, renderProfileSection } from "./ui";
 
 const cleanups: Array<() => void> = [];
 
@@ -78,10 +78,22 @@ function recordFromGateway(source: string, rawUser: unknown): void {
 function registerContextMenus(): void {
     cleanups.push(
         addContextMenuItem("user-context", {
+            id: "avh-view",
+            label: "View avatar history",
+            icon: "icons/Clock.svg",
+            separatorBefore: true,
+            render(context) {
+                const userId = context.userId;
+                return userId && getHistory(userId).length ? {} : null;
+            },
+            onClick(event) {
+                if (event.userId) openAvatarHistoryModal(event.userId);
+            }
+        }),
+        addContextMenuItem("user-context", {
             id: "avh-remember",
             label: "Remember current avatar",
             icon: "icons/Clock.svg",
-            separatorBefore: true,
             render: context => context.userId ? {} : null,
             onClick(event) {
                 if (event.userId) rememberFromMenu(event.userId);
