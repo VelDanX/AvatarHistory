@@ -118,6 +118,8 @@ A standalone Sunbird port for Discord Phoenix (the native Rust client) lives in
 [`phoenix/avatarHistory.js`](phoenix/avatarHistory.js); see
 [`phoenix/README.md`](phoenix/README.md) for install steps and differences
 (metadata history + profile/menu UI; no local blobs or set-as-avatar yet).
+Host-independent modules and adapter boundaries for a future Vencord/Equicord
+Phoenix port are documented in [`docs/PORTING.md`](docs/PORTING.md).
 
 ## Data storage
 
