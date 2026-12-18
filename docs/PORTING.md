@@ -106,3 +106,33 @@ What needs a host adapter or native work:
    URL / PATCH avatar.
 5. Test on a running Equicord-2 Phoenix build before claiming support; current
    status is research only.
+
+## Equicord-2 port status (implemented in `equicord2/avatarHistory/`)
+
+The port is now in `equicord2/avatarHistory/` (copy it into Equicord-2 as
+`plugins/avatarHistory/`, build with `pnpm --dir plugins run bundle`). It is a
+TS QuickJS plugin using `definePlugin`, `definePluginSettings`, `DataStore`,
+gateway listeners, `RestAPI`, `openModal`/`UiNode`, profile section factory and
+context menu rows. `equicord2/README.md` has build steps and behavior notes.
+
+Verified on Linux (Phoenix 2.0.101321, Equicord-2 `dev`):
+- plugin loads and starts through the dev loader; `DataStore` schema v2 loads,
+  persists and survives reload without duplicating the current avatar;
+- `READY` / startup self-capture records the current avatar;
+- `USER_UPDATE` gateway capture, A -> B -> A ordering and flush on stop were
+  verified with Equicord-2's bridge test rig;
+- profile section and COMPONENT settings nodes validate against the host's
+  UiNode checks; profile copy action produced the expected CDN URL;
+- on Linux Equicord-2 logs `RestAPI is not available on this platform yet`;
+  the port detects it once, disables REST sweep/recent sync and keeps gateway
+  and store capture active. CDN probing uses `fetch` with a HEAD request and
+  falls back to optimistic recording when unavailable.
+
+Still host-dependent:
+- `fetch`/`RestAPI` and context menus on Linux await Equicord-2 work; the
+  plugin guards and degrades cleanly until then.
+- Local image copies and `Set avatar` need loader/blob support or a Rust native
+  helper (image conversion + REST PATCH); not part of this port yet.
+- Modal/profile image rendering needs the loader's GPUI raster hooks to attach
+  for the Phoenix build; on the tested binary the loader logged raster hooks
+  unavailable, which is a loader/build match issue rather than plugin code.

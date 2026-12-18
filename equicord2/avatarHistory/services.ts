@@ -1,0 +1,112 @@
+/*
+ * AvatarHistory — Equicord-2 (Discord Phoenix) port
+ * Copyright (c) 2026 Vencord & Equicord contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import { UserStore } from "@api/Stores";
+import { log } from "@utils/Logger";
+
+import { migratePollIntervalSetting, settings } from "./settings";
+import {
+    flushHistory,
+    invalidateStoreOperations,
+    loadStore,
+    markStoreUnloaded
+} from "./store";
+import {
+    fillHistoryGaps,
+    pullRecentFromServer,
+    recordUserAvatar,
+    resetTrackingSession,
+    resolvePollIntervalMs,
+    startBackgroundSync,
+    stopBackgroundSync
+} from "./tracking";
+import type { KnownUser } from "./tracking";
+
+let storeLoaded = false;
+let storeReady: Promise<boolean> | null = null;
+/** In-flight shutdown flush; a fast stop->start waits for it before reading. */
+let pendingShutdown: Promise<void> | null = null;
+let generation = 0;
+
+/** Runs `run` once the store has been read — immediately if it already has. */
+export function whenStoreLoaded(run: () => void): void {
+    const guarded = () => {
+        try {
+            run();
+        } catch (e) {
+            log.warn("whenStoreLoaded: deferred record failed", e);
+        }
+    };
+    if (storeLoaded) {
+        guarded();
+        return;
+    }
+    const ready = storeReady;
+    if (!ready) return;
+    const gen = generation;
+    void ready.then(loaded => {
+        if (!loaded || gen !== generation || !storeLoaded) return;
+        guarded();
+    });
+}
+
+export function startAvatarHistory(): void {
+    migratePollIntervalSetting();
+    resetTrackingSession();
+
+    log.info(
+        `Config: trackSelf=${settings.store.trackSelf} trackFriends=${settings.store.trackFriends} `
+        + `pollTracked=${settings.store.pollTracked} gatewaySync=${settings.store.gatewaySync} `
+        + `poll=${settings.store.pollIntervalMode} ${Math.round(resolvePollIntervalMs() / 1000)}s`
+    );
+
+    const myGen = ++generation;
+    storeLoaded = false;
+    let resolveReady!: (loaded: boolean) => void;
+    storeReady = new Promise<boolean>(r => resolveReady = r);
+
+    const loading = loadStore(pendingShutdown ?? undefined);
+    startBackgroundSync(storeReady);
+
+    let loaded = false;
+    void loading.then(loadSucceeded => {
+        if (!loadSucceeded || myGen !== generation) return;
+        loaded = true;
+        if (settings.store.trackSelf) {
+            const self = UserStore.getCurrentUser();
+            if (self?.avatar) {
+                void recordUserAvatar(self as KnownUser)
+                    .catch(e => log.warn("Startup: failed to record own avatar", e));
+            }
+        }
+        void fillHistoryGaps().catch(e => log.warn("Startup gap fill failed", e));
+    }).catch(e => {
+        log.warn("Startup: failed to load avatar history; collectors remain paused", e);
+    }).finally(() => {
+        const usable = loaded && myGen === generation;
+        if (usable) {
+            storeLoaded = true;
+            void pullRecentFromServer();
+        }
+        resolveReady(usable);
+    });
+}
+
+export async function stopAvatarHistory(): Promise<void> {
+    generation++;
+    const stopGeneration = generation;
+    invalidateStoreOperations();
+    storeLoaded = false;
+    storeReady = null;
+    log.info("Stopped");
+    stopBackgroundSync();
+    const shutdown = (pendingShutdown ? pendingShutdown.then(() => flushHistory()) : flushHistory())
+        .catch(e => log.warn("Shutdown: failed to flush avatar history", e));
+    pendingShutdown = shutdown;
+    await shutdown;
+    if (pendingShutdown === shutdown) pendingShutdown = null;
+    if (generation === stopGeneration) markStoreUnloaded();
+}
