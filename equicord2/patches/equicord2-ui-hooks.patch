@@ -1,0 +1,226 @@
+diff --git a/crates/equicord-loader/equicord.d.ts b/crates/equicord-loader/equicord.d.ts
+index 49f0f6c..af4d938 100644
+--- a/crates/equicord-loader/equicord.d.ts
++++ b/crates/equicord-loader/equicord.d.ts
+@@ -129,7 +129,7 @@ declare namespace Equicord {
+     type UiNode =
+         | (UiBoxStyle & { type: "stack"; gap?: number; align?: "start" | "center" | "end" | "stretch"; justify?: "start" | "between" | "center" | "end"; children: UiNode[]; })
+         | (UiBoxStyle & { type: "row"; gap?: number; wrap?: boolean; align?: "start" | "center" | "end" | "stretch"; justify?: "start" | "between" | "around" | "center" | "end"; children: UiNode[]; })
+-        | { type: "scroll"; id?: string; gap?: number; height?: number; maxHeight?: number; width?: number; flexGrow?: number; padding?: number; paddingX?: number; paddingY?: number; children: UiNode[]; }
++        | { type: "scroll"; id?: string; horizontal?: boolean; gap?: number; height?: number; maxHeight?: number; width?: number; flexGrow?: number; padding?: number; paddingX?: number; paddingY?: number; children: UiNode[]; }
+         | { type: "tabs"; items: readonly { id: string; label: string; }[]; active: string; action?: string; }
+         | (UiBoxStyle & { type: "card"; gap?: number; padding?: number; bordered?: boolean; children: UiNode[]; })
+         | { type: "divider"; vertical?: boolean; height?: number; }
+diff --git a/crates/equicord-loader/src/components/gpui/widgets.rs b/crates/equicord-loader/src/components/gpui/widgets.rs
+index 5ce60bb..56c53ff 100644
+--- a/crates/equicord-loader/src/components/gpui/widgets.rs
++++ b/crates/equicord-loader/src/components/gpui/widgets.rs
+@@ -1257,6 +1257,32 @@ impl Gpui {
+         max_height: Option<f32>,
+         width: Option<f32>,
+         grow: bool,
++        content: Div,
++    ) -> Div {
++        self.scroll_box_axes(id, height, max_height, width, grow, [2u8, 3u8], content)
++    }
++
++    /// Attach a native GPUI horizontal scroll container (`overflow: [Scroll, Hidden]`).
++    pub fn hscroll_box(
++        &self,
++        id: &'static str,
++        height: Option<f32>,
++        max_height: Option<f32>,
++        width: Option<f32>,
++        grow: bool,
++        content: Div,
++    ) -> Div {
++        self.scroll_box_axes(id, height, max_height, width, grow, [3u8, 2u8], content)
++    }
++
++    fn scroll_box_axes(
++        &self,
++        id: &'static str,
++        height: Option<f32>,
++        max_height: Option<f32>,
++        width: Option<f32>,
++        grow: bool,
++        overflow: [u8; 2],
+         mut content: Div,
+     ) -> Div {
+         content = self.style(content, |style| {
+@@ -1274,7 +1300,7 @@ impl Gpui {
+                 style.flex_grow(1.0);
+                 style.px::<1>(style.layout.min_size, 0.0);
+             }
+-            style.put(style.layout.overflow, [2u8, 3u8]);
++            style.put(style.layout.overflow, overflow);
+         });
+         let (Some(&(_, _, _, Some(field), _)), Some(&(_, interactivity_off))) = (HOVER.get(), OVERLAY.get()) else {
+             return content;
+diff --git a/crates/equicord-loader/src/components/plugin_modal.rs b/crates/equicord-loader/src/components/plugin_modal.rs
+index 6e4ed9f..3816951 100644
+--- a/crates/equicord-loader/src/components/plugin_modal.rs
++++ b/crates/equicord-loader/src/components/plugin_modal.rs
+@@ -709,8 +709,19 @@ fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+             let Some(id) = place(PlaceKind::Scroll, node["id"].as_str().unwrap_or("main")) else {
+                 return g.div();
+             };
++            let horizontal = node["horizontal"].as_bool() == Some(true);
+             let gap = node["gap"].as_f64().unwrap_or(4.0) as f32;
+-            let mut inner = g.stack(gap);
++            let mut inner = if horizontal {
++                let mut row = g.flex(g.div());
++                row = g.style(row, |style| {
++                    style.put(style.layout.align_items, CENTER);
++                    style.px::<2>(style.layout.gap, gap);
++                    style.flex_shrink(0.0);
++                });
++                row
++            } else {
++                g.stack(gap)
++            };
+             inner = g.style(inner, |style| {
+                 if let Some(p) = node["padding"].as_f64() {
+                     style.px::<4>(style.layout.padding, p as f32);
+@@ -731,7 +742,11 @@ fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+             let max_height = node["maxHeight"].as_f64().map(|v| v as f32);
+             let width = node["width"].as_f64().map(|v| v as f32);
+             let grow = node["flexGrow"].as_f64().is_some_and(|v| v > 0.0);
+-            g.scroll_box(id, height, max_height, width, grow, inner)
++            if horizontal {
++                g.hscroll_box(id, height, max_height, width, grow, inner)
++            } else {
++                g.scroll_box(id, height, max_height, width, grow, inner)
++            }
+         }
+         "tabs" => {
+             let active_id = node["active"].as_str().unwrap_or_default();
+diff --git a/crates/equicord-loader/src/components/settings/tabs/plugins.rs b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
+index e4b9377..b1ea55b 100644
+--- a/crates/equicord-loader/src/components/settings/tabs/plugins.rs
++++ b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
+@@ -1291,6 +1291,28 @@ pub(crate) fn render_message_accessory_node(
+     )
+ }
+ 
++fn ext_node_click(token: &str, _app: *mut std::ffi::c_void) {
++    ext_node_button(token);
++}
++
++fn extension_action(
++    g: &Gpui,
++    next: NextPlace,
++    slot: &'static str,
++    owner: &str,
++    id: &str,
++    node: &Value,
++    div: Div,
++) -> Div {
++    let Some(action) = node["action"].as_str().filter(|action| !action.is_empty()) else {
++        return div;
++    };
++    let Some((_, token)) = control(next, slot, owner, id, action) else {
++        return div;
++    };
++    g.attach_left_click_owned(div, &token, ext_node_click)
++}
++
+ #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+ fn render_extension_node_at(
+     g: &Gpui,
+@@ -1315,7 +1337,7 @@ fn render_extension_node_at(
+                     render_extension_node_at(g, next, slot, owner, id, child, depth + 1),
+                 );
+             }
+-            stack
++            extension_action(g, next, slot, owner, id, node, stack)
+         }
+         "row" => {
+             let gap = node["gap"].as_f64().unwrap_or(6.0) as f32;
+@@ -1329,13 +1351,24 @@ fn render_extension_node_at(
+             if wrap {
+                 container = g.style(container, |style| style.put(style.layout.flex_wrap, 1u8));
+             }
++            if let Some(p) = node["padding"].as_f64() {
++                container = g.style(container, |style| style.px::<4>(style.layout.padding, p as f32));
++            }
++            if let Some(r) = node["radius"].as_f64() {
++                container = g.style(container, |style| style.px::<4>(style.layout.corner_radii, r as f32));
++            }
++            if node["active"].as_bool() == Some(true) {
++                container = g.style(container, |style| {
++                    style.background([0.65, 0.05, 0.65, 0.14]);
++                });
++            }
+             for child in node["children"].as_array().into_iter().flatten() {
+                 container = g.child(
+                     container,
+                     render_extension_node_at(g, next, slot, owner, id, child, depth + 1),
+                 );
+             }
+-            container
++            extension_action(g, next, slot, owner, id, node, container)
+         }
+         "card" => {
+             let gap = node["gap"].as_f64().unwrap_or(6.0) as f32;
+@@ -1348,17 +1381,29 @@ fn render_extension_node_at(
+                     render_extension_node_at(g, next, slot, owner, id, child, depth + 1),
+                 );
+             }
+-            container
++            extension_action(g, next, slot, owner, id, node, container)
+         }
+-        "divider" => g.divider(),
++        "divider" => extension_action(g, next, slot, owner, id, node, g.divider()),
+         "icon" => {
+-            if let Some(icon_path) = g.valid_icon(node) {
++            let icon = if let Some(icon_path) = g.valid_icon(node) {
+                 let size = node["size"].as_f64().unwrap_or(16.0) as f32;
+                 let (color, hover, _) = Gpui::slot_icon_colors(node);
+                 g.hover_icon(icon_path, size, color, hover)
+             } else {
+                 g.div()
+-            }
++            };
++            extension_action(g, next, slot, owner, id, node, icon)
++        }
++        "image" => {
++            let src = node["src"].as_str().unwrap_or_default();
++            let size = node["size"].as_f64().unwrap_or(48.0) as f32;
++            let radius = node["radius"].as_f64().unwrap_or(8.0) as f32;
++            let image = if src.is_empty() {
++                g.div()
++            } else {
++                g.rounded_image_with_radius(src, size, radius)
++            };
++            extension_action(g, next, slot, owner, id, node, image)
+         }
+         "heading" => {
+             let title = node["title"].as_str().unwrap_or_default();
+@@ -1366,7 +1411,7 @@ fn render_extension_node_at(
+             if let Some(desc) = node["description"].as_str().filter(|s| !s.is_empty()) {
+                 box_div = g.child(box_div, g.text(desc, 12.0, 0.0, MUTED));
+             }
+-            box_div
++            extension_action(g, next, slot, owner, id, node, box_div)
+         }
+         "text" => {
+             let text = node["text"].as_str().unwrap_or_default();
+@@ -1378,7 +1423,7 @@ fn render_extension_node_at(
+                 Some("link") => LINK,
+                 _ => TEXT,
+             };
+-            g.text(text, size, weight, color)
++            extension_action(g, next, slot, owner, id, node, g.text(text, size, weight, color))
+         }
+         "notice" => {
+             let text = node["text"].as_str().unwrap_or_default();
+@@ -1389,7 +1434,7 @@ fn render_extension_node_at(
+             };
+             let icon = g.valid_icon(node).unwrap_or(icon);
+             let content = g.rich_text(&[(text, None)], 12.0, color, |_| {});
+-            g.notice(icon, color, content)
++            extension_action(g, next, slot, owner, id, node, g.notice(icon, color, content))
+         }
+         "switch" => {
+             let action = node["action"].as_str().unwrap_or("toggle");

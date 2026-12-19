@@ -5,7 +5,10 @@ TypeScript plugin port of the web plugin for
 
 ## Build and load
 
-Copy `avatarHistory/` into the Equicord-2 checkout as `plugins/avatarHistory/`, then:
+Apply `patches/equicord2-ui-hooks.patch` to the Equicord-2 checkout (it adds
+clickable `image` nodes and action handlers to profile sections, plus horizontal
+scroll support for lightbox rails), copy `avatarHistory/` into the checkout as
+`plugins/avatarHistory/`, then:
 
 ```sh
 pnpm --dir plugins run check
@@ -36,10 +39,11 @@ nodes do not appear there.
   archived avatars from `/users/@me/avatars` when REST is available. On hosts
   without REST (currently Equicord-2 on Linux) the plugin skips these paths
   after one clear log line and keeps gateway/store capture working.
-- Profile section with count and last-change summary plus buttons to open the
-  history modal or copy the current avatar URL.
-- History modal with large preview, metadata, Previous/Next, Copy URL, Open,
-  inline-confirm Delete and a scrollable thumbnail rail.
+- Profile section with a 4-thumbnail clickable preview, change count, last
+  change date, header shortcut and Browse history / Copy current URL buttons.
+- History modal (lightbox) with large preview, format/archive badges, date and
+  hash metadata, Previous/Next, Copy URL, Open, Download, inline-confirm Delete
+  and a horizontal scrollable thumbnail rail with active highlight.
 - Context menu rows for remembering the current avatar, tracking/untracking a
   user, syncing recent avatars and resetting all history (where the host
   exposes user context menus).
@@ -53,6 +57,4 @@ nodes do not appear there.
   hashes are recorded optimistically from gateway/store data.
 - No local image blobs or `Set avatar` yet: Equicord-2 has no DOM/canvas and
   no blob URLs; images are loaded from Discord CDN URLs by Phoenix.
-- Profile section UiNodes render the subset Equicord-2 supports in that slot
-  (text/buttons/cards, no image node yet), so previews live in the modal.
 - The plugin is metadata-only in LevelDB-free JSON DataStore; no cloud sync.

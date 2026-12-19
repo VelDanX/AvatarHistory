@@ -7,7 +7,7 @@
 import { copyToClipboard } from "@utils/clipboard";
 import { log } from "@utils/Logger";
 import { confirmAction, openModal } from "@utils/modal";
-import { openExternal, showToast } from "@utils/native";
+import { downloadToDownloads, openExternal, showToast } from "@utils/native";
 import { UserStore } from "@api/Stores";
 
 import { avatarUrlForRecord } from "./cdn";
@@ -189,6 +189,15 @@ function buildHistoryBody(userId: string, getSelection: () => number, isConfirmi
         },
         {
             type: "button",
+            id: "avh-download",
+            label: "Download",
+            icon: "icons/Download.svg",
+            variant: "secondary",
+            size: "small",
+            action: "download"
+        },
+        {
+            type: "button",
             id: "avh-delete",
             label: confirming ? "Confirm delete" : "Delete",
             icon: "icons/Trash.svg",
@@ -245,13 +254,14 @@ function buildHistoryBody(userId: string, getSelection: () => number, isConfirmi
     ];
 
     const thumbs: Equicord.UiNode[] = list.map((record, index) => ({
-        type: "stack",
+        type: "row",
+        gap: 0,
         padding: 3,
         radius: 8,
         active: index === selected,
         action: `select:${index}`,
         children: [
-            { type: "image", src: avatarUrlForRecord(userId, record, AVATAR_THUMB_SIZE), size: 56, radius: 6 }
+            { type: "image", src: avatarUrlForRecord(userId, record, AVATAR_THUMB_SIZE), size: 64, radius: 6 }
         ]
     }));
 
@@ -286,11 +296,11 @@ function buildHistoryBody(userId: string, getSelection: () => number, isConfirmi
             {
                 type: "scroll",
                 id: "avh-rail",
-                maxHeight: 160,
+                horizontal: true,
+                height: 84,
+                padding: 4,
                 gap: 6,
-                children: [
-                    { type: "row", gap: 6, wrap: true, children: thumbs }
-                ]
+                children: thumbs
             }
         ]
     };
@@ -338,7 +348,7 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
 
     handle = openModal({
         title: `Avatar history — ${displayNameFor(userId)}`,
-        size: "lg",
+        size: "xl",
         body: buildHistoryBody(userId, () => selected, () => confirmingDelete),
         footer: [
             { id: "avh-footer-close", label: "Close", variant: "secondary", action: "close" }
@@ -386,6 +396,23 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                     return;
                 }
                 openExternal(avatarUrlForRecord(userId, rec, AVATAR_COPY_SIZE));
+                return;
+            }
+            if (action === "download") {
+                const rec = getHistory(userId)[selected];
+                if (!rec) return;
+                if (!downloadToDownloads) {
+                    toast("Downloads are not available on this platform", "warning");
+                    return;
+                }
+                const filename = `avatar-${userId}-${rec.hash.slice(0, 8)}.${rec.format}`;
+                try {
+                    const ok = downloadToDownloads(avatarUrlForRecord(userId, rec, AVATAR_COPY_SIZE), filename);
+                    if (ok === false) toast("Could not download the avatar", "danger");
+                } catch (e) {
+                    log.warn("Downloading avatar failed", e);
+                    toast("Could not download the avatar", "danger");
+                }
                 return;
             }
             if (action === "delete") {
@@ -447,23 +474,55 @@ export function closeAvatarHistoryModal(): void {
     }
 }
 
+const PROFILE_PREVIEW_COUNT = 4;
+
 export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): Equicord.UiNode | null {
     if (typeof userId !== "string" || !userId) return null;
     if (shouldTrack(userId)) captureUserFromStore(userId);
     const recs = getHistory(userId);
     if (!recs.length) return null;
     const count = recs.length;
+    const thumbs: Equicord.UiNode[] = recs.slice(0, PROFILE_PREVIEW_COUNT).map((rec, index) => ({
+        type: "row",
+        gap: 0,
+        padding: 2,
+        radius: 8,
+        action: `open:${userId}:${index}`,
+        children: [
+            { type: "image", src: avatarUrlForRecord(userId, rec, 128), size: 52, radius: 6 }
+        ]
+    }));
     return {
         type: "card",
         padding: 10,
-        gap: 6,
+        gap: 8,
         bordered: true,
         children: [
             {
-                type: "heading",
-                title: "Avatar history",
-                description: `${count} ${count === 1 ? "change" : "changes"} · latest ${formatShortDate(recs[0].timestamp)}`
+                type: "row",
+                gap: 6,
+                align: "center",
+                justify: "between",
+                action: `open:${userId}:0`,
+                children: [
+                    { type: "text", text: "Avatar history", size: 13, weight: 600 },
+                    {
+                        type: "row",
+                        gap: 4,
+                        align: "center",
+                        children: [
+                            {
+                                type: "text",
+                                text: `${count} ${count === 1 ? "change" : "changes"} · ${formatShortDate(recs[0].timestamp)}`,
+                                size: 12,
+                                color: "muted"
+                            },
+                            { type: "icon", icon: "icons/ChevronSmallRight.svg", size: 14, color: "muted" }
+                        ]
+                    }
+                ]
             },
+            { type: "row", gap: 6, wrap: true, children: thumbs },
             {
                 type: "row",
                 gap: 6,
@@ -475,7 +534,7 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
                         label: "Browse history",
                         icon: "icons/Clock.svg",
                         size: "small",
-                        action: `open:${userId}`
+                        action: `open:${userId}:0`
                     },
                     {
                         type: "button",
@@ -496,8 +555,19 @@ export function handleExtensionClick(payload: Equicord.UiClickEvent | undefined)
     if (!payload || payload.slot !== "profile_section" || payload.owner !== "AvatarHistory" || payload.id !== "avatarHistory") return;
     const action = String(payload.action ?? "");
     if (action.startsWith("open:")) {
-        const userId = action.slice(5) || payload.userId;
-        if (userId) openAvatarHistoryModal(userId);
+        const rest = action.slice(5);
+        let userId = rest || payload.userId || "";
+        let start = 0;
+        const separator = rest.lastIndexOf(":");
+        if (separator > 0) {
+            const maybeId = rest.slice(0, separator);
+            const index = Number(rest.slice(separator + 1));
+            if (/^\d+$/.test(maybeId) && Number.isInteger(index) && index >= 0) {
+                userId = maybeId;
+                start = index;
+            }
+        }
+        if (userId) openAvatarHistoryModal(userId, start);
         return;
     }
     if (action.startsWith("copy:")) {
