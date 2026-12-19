@@ -11,6 +11,42 @@ index 49f0f6c..af4d938 100644
          | { type: "tabs"; items: readonly { id: string; label: string; }[]; active: string; action?: string; }
          | (UiBoxStyle & { type: "card"; gap?: number; padding?: number; bordered?: boolean; children: UiNode[]; })
          | { type: "divider"; vertical?: boolean; height?: number; }
+diff --git a/crates/equicord-loader/src/api/rest.rs b/crates/equicord-loader/src/api/rest.rs
+index 1ac91bb..75d512a 100644
+--- a/crates/equicord-loader/src/api/rest.rs
++++ b/crates/equicord-loader/src/api/rest.rs
+@@ -62,16 +62,22 @@ pub fn send(request: &str, done: impl FnOnce(Result<Response, String>) + Send +
+     done(Err("RestAPI is not available on this platform yet".to_owned()));
+ }
+ 
+-#[cfg(all(
+-    not(test),
+-    any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64"))
+-))]
++#[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
+ pub(crate) fn send_history(channel: u64, message: u64, done: impl FnOnce(Result<Response, String>) + Send + 'static) {
+-    let request = serde_json::json!({
+-        "method": "GET",
+-        "path": format!("/channels/{channel}/messages?around={message}&limit=50"),
+-    });
+-    native::send(&request, false, Box::new(done));
++    #[cfg(any(windows, target_os = "macos"))]
++    {
++        let request = serde_json::json!({
++            "method": "GET",
++            "path": format!("/channels/{channel}/messages?around={message}&limit=50"),
++        });
++        native::send(&request, false, Box::new(done));
++    }
++    #[cfg(not(any(windows, target_os = "macos")))]
++    {
++        // Native REST is not enabled on this platform yet; calling the spawn hook from the
++        // background history worker crashes Phoenix on Linux.
++        done(Err("RestAPI is not available on this platform yet".to_owned()));
++    }
+ }
+ 
+ // Our own calls to other hosts, straight to Phoenix's HTTP transport. Only our headers go out.
 diff --git a/crates/equicord-loader/src/components/gpui/widgets.rs b/crates/equicord-loader/src/components/gpui/widgets.rs
 index 5ce60bb..56c53ff 100644
 --- a/crates/equicord-loader/src/components/gpui/widgets.rs
