@@ -33,6 +33,7 @@ import { exportHistoryToFile, importHistoryFromFile } from "./transfer";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const OVERVIEW_LIMIT = 12;
+const AVATAR_PREVIEW_SIZE = 384;
 const AVATAR_MODAL_SIZE = 512;
 const AVATAR_THUMB_SIZE = 128;
 const AVATAR_COPY_SIZE = 1024;
@@ -55,6 +56,13 @@ export function formatDateTime(timestamp: number): string {
 export function formatShortDate(timestamp: number): string {
     const date = new Date(timestamp);
     return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+function formatBytes(bytes: number): string {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+    if (bytes < 1024) return `${Math.round(bytes)} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function nameOf(user: any): string | undefined {
@@ -144,17 +152,28 @@ function buildHistoryBody(userId: string, getSelection: () => number, isConfirmi
     const confirming = isConfirmingDelete();
     const mainUrl = avatarUrlForRecord(userId, rec, AVATAR_MODAL_SIZE);
     const name = displayNameFor(userId);
+    const isSelf = UserStore.getCurrentUser()?.id === userId;
 
     const headerBadges: Equicord.UiNode[] = [
-        { type: "badge", text: rec.format.toUpperCase(), color: "text" }
+        { type: "badge", text: rec.format.toUpperCase(), color: "text", bg: "#5865f238" }
     ];
-    if (rec.avatarId) headerBadges.push({ type: "badge", text: "Archived", color: "brand" });
+    if (rec.width > 0 && rec.height > 0) {
+        headerBadges.push({ type: "badge", text: `${rec.width}×${rec.height}`, color: "muted" });
+    }
+    if (rec.avatarId) {
+        headerBadges.push({ type: "badge", text: "Archived", color: "brand", bg: "#5865f233" });
+    }
+
+    const metaBits: string[] = [];
+    if (rec.width > 0 && rec.height > 0) metaBits.push(`${rec.width}×${rec.height}`);
+    if (rec.size > 0) metaBits.push(formatBytes(rec.size));
 
     const controls: Equicord.UiNode[] = [
         {
             type: "button",
             id: "avh-prev",
             label: "Previous",
+            icon: "icons/ChevronSmallLeft.svg",
             variant: "secondary",
             size: "small",
             action: "prev",
@@ -164,6 +183,7 @@ function buildHistoryBody(userId: string, getSelection: () => number, isConfirmi
             type: "button",
             id: "avh-next",
             label: "Next",
+            icon: "icons/ChevronSmallRight.svg",
             variant: "secondary",
             size: "small",
             action: "next",
@@ -207,61 +227,129 @@ function buildHistoryBody(userId: string, getSelection: () => number, isConfirmi
         }
     ];
 
-    const details: Equicord.UiNode[] = [
-        { type: "text", text: `Hash: ${rec.hash}`, size: 11, color: "muted" }
+    const detailChips: Equicord.UiNode[] = [
+        {
+            type: "row",
+            gap: 6,
+            align: "center",
+            padding: 6,
+            paddingX: 8,
+            radius: 8,
+            background: "#ffffff0d",
+            children: [
+                { type: "icon", icon: "icons/Image.svg", size: 12, color: "muted" },
+                { type: "text", text: `Hash ${rec.hash}`, size: 11, color: "muted" }
+            ]
+        }
     ];
-    if (rec.avatarId) details.push({ type: "text", text: `Archived id: ${rec.avatarId}`, size: 11, color: "muted" });
+    if (rec.avatarId) {
+        detailChips.push({
+            type: "row",
+            gap: 6,
+            align: "center",
+            padding: 6,
+            paddingX: 8,
+            radius: 8,
+            background: "#ffffff0d",
+            children: [
+                { type: "icon", icon: "icons/ImageFile.svg", size: 12, color: "muted" },
+                { type: "text", text: `Archived id ${rec.avatarId}`, size: 11, color: "muted" }
+            ]
+        });
+    }
+    if (metaBits.length) {
+        detailChips.push({
+            type: "row",
+            gap: 6,
+            align: "center",
+            padding: 6,
+            paddingX: 8,
+            radius: 8,
+            background: "#ffffff0d",
+            children: [
+                { type: "icon", icon: "icons/Images.svg", size: 12, color: "muted" },
+                { type: "text", text: metaBits.join(" · "), size: 11, color: "muted" }
+            ]
+        });
+    }
+
+    const confirmBar: Equicord.UiNode = {
+        type: "row",
+        gap: 10,
+        align: "center",
+        justify: "between",
+        padding: 10,
+        paddingX: 12,
+        radius: 10,
+        border: true,
+        borderColor: "#f23f4359",
+        background: "#f23f431f",
+        children: [
+            {
+                type: "row",
+                gap: 8,
+                align: "center",
+                flexGrow: 1,
+                children: [
+                    { type: "icon", icon: "icons/Warning.svg", size: 16, color: "danger" },
+                    {
+                        type: "text",
+                        text: list.length === 1
+                            ? "Delete this avatar? It is the last record for this user."
+                            : "Delete this avatar from history?",
+                        size: 12,
+                        color: "danger",
+                        flexGrow: 1
+                    }
+                ]
+            },
+            {
+                type: "button",
+                id: "avh-delete-cancel",
+                label: "Cancel",
+                variant: "secondary",
+                size: "small",
+                action: "delete-cancel"
+            }
+        ]
+    };
 
     const cardChildren: Equicord.UiNode[] = [
         {
             type: "stack",
-            padding: 8,
-            paddingY: 12,
-            gap: 8,
+            padding: 12,
+            radius: 18,
+            border: true,
+            borderColor: "#ffffff1a",
+            background: "#0000004d",
             align: "center",
             justify: "center",
             children: [
-                { type: "image", src: mainUrl, size: 320, radius: 16 }
+                { type: "image", src: mainUrl, size: AVATAR_PREVIEW_SIZE, radius: 14 }
             ]
         },
         { type: "row", gap: 8, align: "center", justify: "center", wrap: true, children: controls },
-        ...(confirming ? [{
+        ...(confirming ? [confirmBar] : []),
+        {
             type: "row",
-            gap: 8,
+            gap: 6,
             align: "center",
-            justify: "between",
-            children: [
-                {
-                    type: "text",
-                    text: list.length === 1
-                        ? "Delete this avatar? It is the last record for this user."
-                        : "Delete this avatar from history?",
-                    size: 12,
-                    color: "danger",
-                    flexGrow: 1
-                },
-                {
-                    type: "button",
-                    id: "avh-delete-cancel",
-                    label: "Cancel",
-                    variant: "secondary",
-                    size: "small",
-                    action: "delete-cancel"
-                }
-            ]
-        } as Equicord.UiNode] : []),
-        ...details
+            justify: "center",
+            wrap: true,
+            children: detailChips
+        }
     ];
 
     const thumbs: Equicord.UiNode[] = list.map((record, index) => ({
         type: "row",
         gap: 0,
         padding: 3,
-        radius: 8,
+        radius: 10,
         active: index === selected,
+        activeBackground: "#5865f240",
         action: `select:${index}`,
         children: [
-            { type: "image", src: avatarUrlForRecord(userId, record, AVATAR_THUMB_SIZE), size: 64, radius: 6 }
+            { type: "image", src: avatarUrlForRecord(userId, record, AVATAR_THUMB_SIZE), size: 68, radius: 8 }
         ]
     }));
 
@@ -271,35 +359,79 @@ function buildHistoryBody(userId: string, getSelection: () => number, isConfirmi
         children: [
             {
                 type: "row",
+                gap: 12,
+                padding: 2,
+                align: "center",
+                justify: "between",
+                children: [
+                    {
+                        type: "row",
+                        gap: 12,
+                        align: "center",
+                        children: [
+                            { type: "avatar", userId, name, size: 44 },
+                            {
+                                type: "stack",
+                                gap: 3,
+                                children: [
+                                    {
+                                        type: "row",
+                                        gap: 6,
+                                        align: "center",
+                                        children: [
+                                            { type: "text", text: name, size: 17, weight: 700 },
+                                            ...(isSelf
+                                                ? [{ type: "badge", text: "You", color: "brand", bg: "#5865f22e" } as Equicord.UiNode]
+                                                : [])
+                                        ]
+                                    },
+                                    {
+                                        type: "row",
+                                        gap: 6,
+                                        align: "center",
+                                        children: [
+                                            { type: "icon", icon: "icons/Clock.svg", size: 13, color: "muted" },
+                                            {
+                                                type: "text",
+                                                text: `${selected + 1} of ${list.length} · ${formatDateTime(rec.timestamp)}`,
+                                                size: 12,
+                                                color: "muted"
+                                            }
+                                        ]
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    { type: "row", gap: 6, align: "center", wrap: true, children: headerBadges }
+                ]
+            },
+            { type: "card", padding: 12, gap: 12, children: cardChildren },
+            {
+                type: "row",
                 gap: 8,
                 align: "center",
                 justify: "between",
                 children: [
                     {
-                        type: "stack",
-                        gap: 2,
+                        type: "row",
+                        gap: 6,
+                        align: "center",
                         children: [
-                            { type: "text", text: name, size: 16, weight: 700 },
-                            {
-                                type: "text",
-                                text: `${selected + 1} of ${list.length} · ${formatDateTime(rec.timestamp)}`,
-                                size: 12,
-                                color: "muted"
-                            }
+                            { type: "icon", icon: "icons/Images.svg", size: 14, color: "muted" },
+                            { type: "text", text: "All saved avatars", size: 13, weight: 600 }
                         ]
                     },
-                    { type: "row", gap: 6, align: "center", children: headerBadges }
+                    { type: "badge", text: `${list.length} saved`, color: "muted" }
                 ]
             },
-            { type: "card", padding: 12, gap: 10, children: cardChildren },
-            { type: "text", text: "All saved avatars", size: 13, weight: 600, color: "muted" },
             {
                 type: "scroll",
                 id: "avh-rail",
                 horizontal: true,
-                height: 84,
+                height: 92,
                 padding: 4,
-                gap: 6,
+                gap: 8,
                 children: thumbs
             }
         ]
@@ -486,10 +618,10 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
         type: "row",
         gap: 0,
         padding: 2,
-        radius: 8,
+        radius: 12,
         action: `open:${userId}:${index}`,
         children: [
-            { type: "image", src: avatarUrlForRecord(userId, rec, 128), size: 52, radius: 6 }
+            { type: "image", src: avatarUrlForRecord(userId, rec, 128), size: 56, radius: 10 }
         ]
     }));
     return {
@@ -501,25 +633,24 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
             {
                 type: "row",
                 gap: 6,
-                align: "center",
                 justify: "between",
                 action: `open:${userId}:0`,
                 children: [
-                    { type: "text", text: "Avatar history", size: 13, weight: 600 },
                     {
                         type: "row",
-                        gap: 4,
-                        align: "center",
+                        gap: 6,
                         children: [
+                            { type: "icon", icon: "icons/UserClock.svg", size: 15, color: "brand" },
+                            { type: "text", text: "Avatar history", size: 13, weight: 700 },
                             {
                                 type: "text",
                                 text: `${count} ${count === 1 ? "change" : "changes"} · ${formatShortDate(recs[0].timestamp)}`,
                                 size: 12,
                                 color: "muted"
-                            },
-                            { type: "icon", icon: "icons/ChevronSmallRight.svg", size: 14, color: "muted" }
+                            }
                         ]
-                    }
+                    },
+                    { type: "icon", icon: "icons/ChevronSmallRight.svg", size: 14, color: "muted" }
                 ]
             },
             { type: "row", gap: 6, wrap: true, children: thumbs },
@@ -534,6 +665,7 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
                         label: "Browse history",
                         icon: "icons/Clock.svg",
                         size: "small",
+                        variant: "primary",
                         action: `open:${userId}:0`
                     },
                     {
@@ -607,9 +739,16 @@ export function renderTrackedOverview(): Equicord.UiNode {
     const entries = overviewEntries();
     const children: Equicord.UiNode[] = [
         {
-            type: "heading",
-            title: "Avatar history",
-            description: `${stats.users} user(s) with history, ${stats.records} avatar record(s) saved`
+            type: "row",
+            gap: 8,
+            children: [
+                { type: "icon", icon: "icons/UserClock.svg", size: 20, color: "brand" },
+                {
+                    type: "heading",
+                    title: "Avatar history",
+                    description: `${stats.users} user(s) with history, ${stats.records} avatar record(s) saved`
+                }
+            ]
         },
         {
             type: "text",
@@ -641,14 +780,32 @@ export function renderTrackedOverview(): Equicord.UiNode {
 
     const rows: Equicord.UiNode[] = [];
     for (const entry of entries.slice(0, OVERVIEW_LIMIT)) {
+        const latest = getHistory(entry.id)[0];
         const rowChildren: Equicord.UiNode[] = [
-            { type: "text", text: `${displayNameFor(entry.id)} (${entry.id})${entry.source}`, size: 12 }
+            {
+                type: "row",
+                gap: 8,
+                children: [
+                    latest
+                        ? { type: "image", src: avatarUrlForRecord(entry.id, latest, 64), size: 28, radius: 14 }
+                        : { type: "icon", icon: "icons/UserClock.svg", size: 16, color: "muted" },
+                    {
+                        type: "stack",
+                        gap: 2,
+                        children: [
+                            { type: "text", text: `${displayNameFor(entry.id)}${entry.source}`, size: 13, weight: 500 },
+                            { type: "text", text: entry.id, size: 11, color: "muted" }
+                        ]
+                    }
+                ]
+            }
         ];
         const buttons: Equicord.UiNode[] = [
             {
                 type: "button",
                 id: `avh-overview-view-${entry.id}`,
                 label: "View",
+                icon: "icons/Images.svg",
                 size: "small",
                 variant: "secondary",
                 action: `open:${entry.id}`
@@ -659,6 +816,7 @@ export function renderTrackedOverview(): Equicord.UiNode {
                 type: "button",
                 id: `avh-overview-untrack-${entry.id}`,
                 label: "Remove",
+                icon: "icons/Trash.svg",
                 size: "small",
                 variant: "danger_secondary",
                 action: `untrack:${entry.id}`
@@ -678,7 +836,7 @@ export function renderTrackedOverview(): Equicord.UiNode {
     if (entries.length > OVERVIEW_LIMIT) {
         rows.push({ type: "text", text: `+ ${entries.length - OVERVIEW_LIMIT} more tracked user(s)`, size: 12, color: "muted" });
     }
-    children.push({ type: "card", padding: 8, gap: 4, bordered: true, children: rows });
+    children.push({ type: "card", padding: 10, gap: 6, bordered: true, children: rows });
     return { type: "stack", gap: 8, children };
 }
 
@@ -707,9 +865,16 @@ export function renderTransfer(): Equicord.UiNode {
         gap: 8,
         children: [
             {
-                type: "heading",
-                title: "History transfer",
-                description: `${stats.users} user(s), ${stats.records} avatar record(s) stored locally`
+                type: "row",
+                gap: 8,
+                children: [
+                    { type: "icon", icon: "icons/CloudUpload.svg", size: 20, color: "brand" },
+                    {
+                        type: "heading",
+                        title: "History transfer",
+                        description: `${stats.users} user(s), ${stats.records} avatar record(s) stored locally`
+                    }
+                ]
             },
             {
                 type: "text",
@@ -722,13 +887,33 @@ export function renderTransfer(): Equicord.UiNode {
                 gap: 8,
                 wrap: true,
                 children: [
-                    { type: "button", id: "avh-transfer-export", label: "Export history (JSON)", action: "export" },
-                    { type: "button", id: "avh-transfer-import", label: "Import history (JSON)", action: "import" },
-                    { type: "button", id: "avh-transfer-sync", label: "Sync recent avatars", action: "sync" },
+                    {
+                        type: "button",
+                        id: "avh-transfer-export",
+                        label: "Export history (JSON)",
+                        icon: "icons/Download.svg",
+                        variant: "primary",
+                        action: "export"
+                    },
+                    {
+                        type: "button",
+                        id: "avh-transfer-import",
+                        label: "Import history (JSON)",
+                        icon: "icons/CloudUpload.svg",
+                        action: "import"
+                    },
+                    {
+                        type: "button",
+                        id: "avh-transfer-sync",
+                        label: "Sync recent avatars",
+                        icon: "icons/Refresh.svg",
+                        action: "sync"
+                    },
                     {
                         type: "button",
                         id: "avh-transfer-reset",
                         label: "Reset all history",
+                        icon: "icons/Trash.svg",
                         variant: "danger_secondary",
                         action: "reset"
                     }
