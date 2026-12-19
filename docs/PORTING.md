@@ -115,7 +115,9 @@ TS QuickJS plugin using `definePlugin`, `definePluginSettings`, `DataStore`,
 gateway listeners, `RestAPI`, `openModal`/`UiNode`, profile section factory and
 context menu rows. `equicord2/README.md` has build steps and behavior notes.
 
-Verified on Linux (Phoenix 2.0.101321, Equicord-2 `dev`):
+Verified on Linux (Equicord-2 `dev`; Phoenix canary 2.0.101700, ELF build-id
+`2180a002f939fee877cd86b89ceb35515a019651`, one of the builds pinned in
+Equicord-2's `tests/pins`):
 - plugin loads and starts through the dev loader; `DataStore` schema v2 loads,
   persists and survives reload without duplicating the current avatar;
 - `READY` / startup self-capture records the current avatar;
@@ -133,6 +135,9 @@ Still host-dependent:
   plugin guards and degrades cleanly until then.
 - Local image copies and `Set avatar` need loader/blob support or a Rust native
   helper (image conversion + REST PATCH); not part of this port yet.
-- Modal/profile image rendering needs the loader's GPUI raster hooks to attach
-  for the Phoenix build; on the tested binary the loader logged raster hooks
-  unavailable, which is a loader/build match issue rather than plugin code.
+- Modal/profile image rendering and the Equicord settings tab need the loader's
+  GPUI hooks to match the Phoenix build. Phoenix 2.0.101321 (the older installed
+  build) logged `settings section window and context missing` and `images off`;
+  switching to the pinned canary 2.0.101700 installed the Equicord section,
+  profile-section hooks, context menus and raster images cleanly. On Linux
+  `RestAPI`/`fetch` remain unavailable on either build.

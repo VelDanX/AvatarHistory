@@ -18,6 +18,12 @@ on Linux `LD_PRELOAD=/path/to/libequicord.so discord-phoenix` or
 `target/release/equicord-inject /path/to/discord-phoenix`). Enable the plugin in
 Equicord settings; the log is `~/.local/share/equicord/equicord.log`.
 
+Use a Phoenix build the Equicord-2 locators know (for example the pinned canary
+`2.0.101700`, ELF build-id `2180a002f939fee877cd86b89ceb35515a019651`). Older
+builds such as `2.0.101321` fail `settings: settings section window and context
+missing` and `settings: images off`, so the Equicord settings tab and image
+nodes do not appear there.
+
 ## What this port does
 
 - Tracks your own avatar, explicit tracked users and optionally all friends.
