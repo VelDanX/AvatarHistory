@@ -6,8 +6,9 @@ TypeScript plugin port of the web plugin for
 ## Build and load
 
 Apply `patches/equicord2-ui-hooks.patch` to the Equicord-2 checkout (it adds
-clickable `image` nodes and action handlers to profile sections, plus horizontal
-scroll support for lightbox rails), copy `avatarHistory/` into the checkout as
+clickable `image` nodes and action handlers to profile sections, profile
+sections in the full profile modal, plus horizontal scroll support for
+lightbox rails), copy `avatarHistory/` into the checkout as
 `plugins/avatarHistory/`, then:
 
 ```sh

@@ -224,3 +224,80 @@ index e4b9377..b1ea55b 100644
          }
          "switch" => {
              let action = node["action"].as_str().unwrap_or("toggle");
+diff --git a/crates/equicord-loader/src/plugin_api/profile_sections.rs b/crates/equicord-loader/src/plugin_api/profile_sections.rs
+index 3817f9d..741c779 100644
+--- a/crates/equicord-loader/src/plugin_api/profile_sections.rs
++++ b/crates/equicord-loader/src/plugin_api/profile_sections.rs
+@@ -21,6 +21,7 @@ use crate::utils::ops::{Mem, Op, Reg};
+ 
+ static POPOUT_TRAMP: AtomicUsize = AtomicUsize::new(0);
+ static MODAL_TRAMP: AtomicUsize = AtomicUsize::new(0);
++static MODAL_SCOPE_TRAMP: AtomicUsize = AtomicUsize::new(0);
+ static CARD_USER: AtomicUsize = AtomicUsize::new(0);
+ static MEMBER_SINCE_TRAMP: AtomicUsize = AtomicUsize::new(0);
+ static SCOPE_USER: AtomicU64 = AtomicU64::new(0);
+@@ -850,6 +851,40 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
+     result
+ }
+ 
++#[cfg(all(target_arch = "x86_64", windows))]
++extern "C-unwind" fn modal_scope_detour(out: *mut u8, card: usize, a: usize, b: usize, cx: usize) -> *mut u8 {
++    // SAFETY: set before the entry is patched.
++    let original: Body = unsafe { core::mem::transmute(MODAL_SCOPE_TRAMP.load(Ordering::Acquire)) };
++    let user = card_user(card);
++    SCOPE_SIDE_BAR.store(false, Ordering::Relaxed);
++    SCOPE_USER.store(user, Ordering::Relaxed);
++    let result = original(out, card, a, b, cx);
++    SCOPE_USER.store(0, Ordering::Relaxed);
++    result
++}
++
++#[cfg(all(target_arch = "x86_64", not(windows)))]
++#[allow(clippy::too_many_arguments)]
++extern "C-unwind" fn modal_scope_detour(
++    out: *mut u8,
++    card: usize,
++    a: usize,
++    b: usize,
++    c: usize,
++    d: usize,
++    e: usize,
++    f: usize,
++) -> *mut u8 {
++    // SAFETY: set before the entry is patched.
++    let original: About = unsafe { core::mem::transmute(MODAL_SCOPE_TRAMP.load(Ordering::Acquire)) };
++    let user = card_user(card);
++    SCOPE_SIDE_BAR.store(false, Ordering::Relaxed);
++    SCOPE_USER.store(user, Ordering::Relaxed);
++    let result = original(out, card, a, b, c, d, e, f);
++    SCOPE_USER.store(0, Ordering::Relaxed);
++    result
++}
++
+ #[cfg(all(target_arch = "x86_64", windows))]
+ extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize, cx: usize) -> *mut u8 {
+     // SAFETY: set before the entry is patched.
+@@ -903,6 +938,15 @@ pub fn install(image: &Image) -> String {
+     );
+     let member_since = locate_member_since(image, bodies.popout_any);
+     if let Ok(found) = member_since {
++        // On builds that inline the about section there is no separate hookable about Div.
++        // Scope the full profile modal so the member-since hook can append sections there too.
++        if bodies.about_div.is_none() {
++            targets.push((
++                found.modal,
++                modal_scope_detour as *const () as usize,
++                &MODAL_SCOPE_TRAMP,
++            ));
++        }
+         targets.push((
+             found.dates,
+             member_since_detour as *const () as usize,
+@@ -924,6 +968,7 @@ pub fn install(image: &Image) -> String {
+         ),
+         Err((target, err)) => {
+             MEMBER_SINCE_TRAMP.store(0, Ordering::Relaxed);
++            MODAL_SCOPE_TRAMP.store(0, Ordering::Relaxed);
+             format!("profile_sections: hook at {target:#x} failed: {err}")
+         }
+     }
