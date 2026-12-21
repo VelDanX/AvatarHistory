@@ -266,7 +266,8 @@ export async function checkCdnFormat(
     const key = `${userId}:${hash}:${avatarId ?? ""}:${formats.join(",")}`;
     const existing = pendingCdnChecks.get(key);
     if (existing) return existing;
-    const promise = (async () => {
+    let promise!: Promise<AvatarFormat | false | null>;
+    promise = (async () => {
         for (const fmt of formats) {
             const urls = avatarId
                 ? [buildAvatarUrl(userId, hash, fmt, 256, avatarId), buildAvatarUrl(userId, hash, fmt, 256)]
@@ -279,7 +280,7 @@ export async function checkCdnFormat(
         }
         return false as const;
     })().finally(() => {
-        pendingCdnChecks.delete(key);
+        if (pendingCdnChecks.get(key) === promise) pendingCdnChecks.delete(key);
     });
     pendingCdnChecks.set(key, promise);
     return promise;
