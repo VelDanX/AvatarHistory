@@ -75,12 +75,14 @@ export function startAvatarHistory(): void {
     void loading.then(loadSucceeded => {
         if (!loadSucceeded || myGen !== generation) return;
         loaded = true;
-        if (settings.store.trackSelf) {
-            const self = UserStore.getCurrentUser();
-            if (self?.avatar) {
-                void recordUserAvatar(self as KnownUser)
-                    .catch(e => log.warn("Startup: failed to record own avatar", e));
-            }
+        // The plugin can start before Phoenix has signed in (READY has not
+        // arrived yet). Do not burn the one-shot gap fill on an empty user
+        // store; the gateway READY handler runs it once the state is there.
+        const self = UserStore.getCurrentUser();
+        if (!self) return;
+        if (settings.store.trackSelf && self.avatar) {
+            void recordUserAvatar(self as KnownUser)
+                .catch(e => log.warn("Startup: failed to record own avatar", e));
         }
         void fillHistoryGaps().catch(e => log.warn("Startup gap fill failed", e));
     }).catch(e => {
@@ -89,7 +91,7 @@ export function startAvatarHistory(): void {
         const usable = loaded && myGen === generation;
         if (usable) {
             storeLoaded = true;
-            void pullRecentFromServer();
+            if (UserStore.getCurrentUser()?.id) void pullRecentFromServer();
         }
         resolveReady(usable);
     });
