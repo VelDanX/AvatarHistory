@@ -15,7 +15,9 @@ import { startAvatarHistory, stopAvatarHistory, whenStoreLoaded } from "./servic
 import { settings } from "./settings";
 import { getHistory, isTracked, setTracked } from "./store";
 import {
+    fillHistoryGaps,
     isFriend,
+    pullRecentFromServer,
     rememberUserAvatar,
     recordUserIfChanged,
     shouldTrack,
@@ -179,6 +181,13 @@ export default definePlugin({
     gateway: {
         READY(data: Record<string, any>) {
             recordFromGateway("READY", data?.user);
+            // The plugin starts before the gateway READY on Phoenix, so the
+            // startup sweep ran without a current user or cached friends.
+            // Retry both once the client actually has its user state.
+            whenStoreLoaded(() => {
+                void fillHistoryGaps().catch(e => log.warn("READY gap fill failed", e));
+                void pullRecentFromServer();
+            });
         },
         USER_UPDATE(data: Record<string, any>) {
             recordFromGateway("USER_UPDATE", data?.user ?? data);

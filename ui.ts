@@ -878,7 +878,7 @@ export function renderTransfer(): Equicord.UiNode {
             },
             {
                 type: "text",
-                text: "Exports keep avatar hashes, formats and dates in the same JSON shape as the web plugin. Local image copies are not stored by this Equicord-2 build.",
+                text: "Exports keep avatar hashes, formats and dates in the same JSON shape as the web plugin. Local image copies are not stored by this Equicord-2 build; CDN checks use the host fetch when available.",
                 size: 12,
                 color: "muted"
             },

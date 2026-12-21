@@ -49,10 +49,6 @@ export function listTrackedUsers(): string[] {
     return [...trackedUsers];
 }
 
-export function getTrackedCount(): number {
-    return trackedUsers.size;
-}
-
 /**
  * Immutable update (new array, new record). `patch` is applied over the live
  * record selected by hash identity, never over a stale reference held across
@@ -103,10 +99,6 @@ export async function setTracked(userId: string, on: boolean): Promise<void> {
         if (epoch !== trackedEpoch) return;
         trackedUsers = next;
     });
-}
-
-export async function getTrackedUsers(): Promise<string[]> {
-    return [...trackedUsers];
 }
 
 function normalizeStoredRecord(raw: unknown): AvatarRecord | null {
@@ -266,7 +258,7 @@ export async function loadStore(waitFor?: Promise<void>): Promise<boolean> {
         trackedUsers = new Set(t.filter((id): id is string => typeof id === "string" && SNOWFLAKE_RE.test(id)));
     }
     storeHydrated = true;
-    if (migrated.users && migrated.changed) {
+    if (migrated.changed) {
         await persistHistory().catch(e => log.warn("Rewriting migrated avatar history failed", e));
         if (loadGeneration !== storeLoadGeneration) return storeHydrated;
     }

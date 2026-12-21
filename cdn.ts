@@ -31,19 +31,6 @@ export function buildAvatarUrl(
     return `https://cdn.discordapp.com/avatars/${userId}/${hash}.${ext}?size=${size}`;
 }
 
-/** Ordered candidates for one record: per path (archived first when the record
- *  carries an avatarId), for each size in the caller's preference order. */
-export function buildAvatarUrlFallbacks(
-    userId: string,
-    hash: string,
-    format: AvatarFormat,
-    avatarId: string | undefined,
-    sizes: number[]
-): string[] {
-    const paths: Array<string | undefined> = avatarId ? [avatarId, undefined] : [undefined];
-    return paths.flatMap(id => sizes.map(size => buildAvatarUrl(userId, hash, format, size, id)));
-}
-
 /** URL used by Phoenix's image nodes. */
 export function avatarUrlForRecord(userId: string, rec: AvatarRecord, size: number): string {
     return buildAvatarUrl(userId, rec.hash, rec.format, size, rec.avatarId);

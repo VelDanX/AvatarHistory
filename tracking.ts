@@ -53,6 +53,7 @@ export interface RecentEntry {
 
 const HASH_RE = /^(a_)?[0-9a-f]{32}$/i;
 const AVATAR_ID_RE = /^\d{15,21}$/;
+const AVATAR_HASH_RE = /^(a_)?[0-9a-f]{32}$/i;
 const STORE_CAPTURE_THROTTLE_MS = 60_000;
 
 let backgroundSync: BackgroundSync | null = null;
@@ -80,10 +81,6 @@ function isPlatformUnavailableError(e: unknown): boolean {
 
 export function isRestUnavailable(): boolean {
     return restUnavailable;
-}
-
-export function isFetchUnavailable(): boolean {
-    return fetchUnavailable;
 }
 
 /** One-time check whether this host exposes REST; the first rejection with the
@@ -230,6 +227,8 @@ export function resetTrackingSession(): void {
     userFailureCount.clear();
     storeCaptureAt.clear();
     pendingCdnChecks.clear();
+    recentPull = null;
+    gapFillInFlight = null;
     fetchUnavailable = false;
     fetchUnavailableLogged = false;
     restUnavailable = false;
@@ -287,7 +286,10 @@ export async function checkCdnFormat(
 }
 
 export async function recordUserAvatar(user: KnownUser): Promise<void> {
-    if (!user?.avatar || typeof user.avatar !== "string") return;
+    // Gateway payloads are external data: a missing id or a malformed avatar
+    // hash must not build a CDN URL or enter the store.
+    if (!user || typeof user.id !== "string" || !user.id) return;
+    if (typeof user.avatar !== "string" || !AVATAR_HASH_RE.test(user.avatar)) return;
     const generation = getStoreGeneration();
     const rec = buildAvatarRecord(user.avatar);
     const known = getHistory(user.id).some(r => sameHash(r.hash, rec.hash));
@@ -376,7 +378,18 @@ async function getSweepIds(): Promise<string[]> {
     return sweepTargetIds(settings.store.trackFriends).filter(delayedUserIds());
 }
 
-export async function fillHistoryGaps(): Promise<void> {
+let gapFillInFlight: Promise<void> | null = null;
+
+export function fillHistoryGaps(): Promise<void> {
+    if (gapFillInFlight) return gapFillInFlight;
+    const fill = fillHistoryGapsNow().finally(() => {
+        if (gapFillInFlight === fill) gapFillInFlight = null;
+    });
+    gapFillInFlight = fill;
+    return fill;
+}
+
+async function fillHistoryGapsNow(): Promise<void> {
     const generation = getStoreGeneration();
     const self = UserStore.getCurrentUser();
     const ids = new Set<string>(listTrackedUsers());
@@ -454,7 +467,18 @@ export function parseRecentList(body: unknown): RecentEntry[] {
     return out;
 }
 
-export async function pullRecentFromServer(): Promise<number> {
+let recentPull: Promise<number> | null = null;
+
+export function pullRecentFromServer(): Promise<number> {
+    if (recentPull) return recentPull;
+    const pull = pullRecentFromServerNow().finally(() => {
+        if (recentPull === pull) recentPull = null;
+    });
+    recentPull = pull;
+    return pull;
+}
+
+async function pullRecentFromServerNow(): Promise<number> {
     const userId = UserStore.getCurrentUser()?.id;
     if (!userId || !settings.store.trackSelf || restUnavailable) return 0;
     let data: any;

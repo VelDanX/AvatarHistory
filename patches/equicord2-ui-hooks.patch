@@ -12,10 +12,10 @@ index 49f0f6c..af4d938 100644
          | (UiBoxStyle & { type: "card"; gap?: number; padding?: number; bordered?: boolean; children: UiNode[]; })
          | { type: "divider"; vertical?: boolean; height?: number; }
 diff --git a/crates/equicord-loader/src/api/rest.rs b/crates/equicord-loader/src/api/rest.rs
-index 1ac91bb..75d512a 100644
+index 1ac91bb..bf1ab18 100644
 --- a/crates/equicord-loader/src/api/rest.rs
 +++ b/crates/equicord-loader/src/api/rest.rs
-@@ -62,16 +62,22 @@ pub fn send(request: &str, done: impl FnOnce(Result<Response, String>) + Send +
+@@ -62,19 +62,26 @@ pub fn send(request: &str, done: impl FnOnce(Result<Response, String>) + Send +
      done(Err("RestAPI is not available on this platform yet".to_owned()));
  }
  
@@ -46,7 +46,45 @@ index 1ac91bb..75d512a 100644
 +    }
  }
  
- // Our own calls to other hosts, straight to Phoenix's HTTP transport. Only our headers go out.
+-// Our own calls to other hosts, straight to Phoenix's HTTP transport. Only our headers go out.
++// Our own calls to other hosts. On Windows/macOS this goes straight to Phoenix's HTTP
++// transport; on Linux x86-64 it uses the native libcurl transport below. Only our headers go out.
+ pub fn external(request: &Value, done: impl FnOnce(Result<Response, String>) + Send + 'static) {
+     let body = (!request["body"].is_null()).then(|| (request["body"].to_string().into_bytes(), "application/json"));
+     fetch(request, body, Box::new(done));
+@@ -139,9 +146,9 @@ fn fetch(request: &Value, body: Option<(Vec<u8>, &'static str)>, done: Done) {
+             native::external(request, body, done);
+         }
+     }
+-    #[cfg(target_os = "macos")]
+-    macos_http::external(request, body, done);
+-    #[cfg(not(any(windows, target_os = "macos")))]
++    #[cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
++    curl_http::external(request, body, done);
++    #[cfg(not(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64"))))]
+     done(Err("RestAPI is not available on this platform yet".to_owned()));
+ }
+ 
+@@ -238,7 +245,7 @@ pub fn download(url: &str) -> Option<Vec<u8>> {
+     }
+     #[cfg(target_os = "macos")]
+     {
+-        macos_http::download(url)
++        curl_http::download(url)
+     }
+     #[cfg(windows)]
+     {
+@@ -272,8 +279,8 @@ pub fn download(url: &str) -> Option<Vec<u8>> {
+     }
+ }
+ 
+-#[cfg(target_os = "macos")]
+-mod macos_http {
++#[cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
++mod curl_http {
+     use std::collections::BTreeMap;
+     use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
+     use std::sync::Once;
 diff --git a/crates/equicord-loader/src/components/gpui/widgets.rs b/crates/equicord-loader/src/components/gpui/widgets.rs
 index 5ce60bb..56c53ff 100644
 --- a/crates/equicord-loader/src/components/gpui/widgets.rs
@@ -132,10 +170,42 @@ index 6e4ed9f..3816951 100644
          "tabs" => {
              let active_id = node["active"].as_str().unwrap_or_default();
 diff --git a/crates/equicord-loader/src/components/settings/tabs/plugins.rs b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
-index e4b9377..b1ea55b 100644
+index e4b9377..5ad9bc4 100644
 --- a/crates/equicord-loader/src/components/settings/tabs/plugins.rs
 +++ b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
-@@ -1291,6 +1291,28 @@ pub(crate) fn render_message_accessory_node(
+@@ -1020,6 +1020,7 @@ fn component_button(token: &'static str) {
+     if let (Some(plugin), Some(key), Some(action)) = (parts.next(), parts.next(), parts.next()) {
+         bridge::ui_action(plugin, key, action, None);
+         maybe_mark_component_restart(plugin, key);
++        let _ = redraw_view();
+     }
+ }
+ 
+@@ -1028,6 +1029,7 @@ fn component_input(token: &'static str, text: &str) {
+     if let (Some(plugin), Some(key), Some(action)) = (parts.next(), parts.next(), parts.next()) {
+         bridge::ui_action(plugin, key, action, Some(text.to_owned()));
+         maybe_mark_component_restart(plugin, key);
++        let _ = redraw_view();
+     }
+ }
+ 
+@@ -1051,6 +1053,7 @@ fn component_select(place: &'static str) {
+     if let Some(pick) = picked(place) {
+         bridge::ui_action(&pick.plugin, &pick.key, &pick.action, Some(pick.value));
+         maybe_mark_component_restart(&pick.plugin, &pick.key);
++        let _ = redraw_view();
+     }
+ }
+ 
+@@ -1064,6 +1067,7 @@ fn component_switch(token: &'static str, checked: bool) {
+             Some(if checked { "true" } else { "false" }.to_owned()),
+         );
+         maybe_mark_component_restart(plugin, key);
++        let _ = redraw_view();
+     }
+ }
+ 
+@@ -1291,6 +1295,28 @@ pub(crate) fn render_message_accessory_node(
      )
  }
  
@@ -164,7 +234,7 @@ index e4b9377..b1ea55b 100644
  #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
  fn render_extension_node_at(
      g: &Gpui,
-@@ -1315,7 +1337,7 @@ fn render_extension_node_at(
+@@ -1315,7 +1341,7 @@ fn render_extension_node_at(
                      render_extension_node_at(g, next, slot, owner, id, child, depth + 1),
                  );
              }
@@ -173,7 +243,7 @@ index e4b9377..b1ea55b 100644
          }
          "row" => {
              let gap = node["gap"].as_f64().unwrap_or(6.0) as f32;
-@@ -1329,13 +1351,24 @@ fn render_extension_node_at(
+@@ -1329,13 +1355,24 @@ fn render_extension_node_at(
              if wrap {
                  container = g.style(container, |style| style.put(style.layout.flex_wrap, 1u8));
              }
@@ -199,7 +269,7 @@ index e4b9377..b1ea55b 100644
          }
          "card" => {
              let gap = node["gap"].as_f64().unwrap_or(6.0) as f32;
-@@ -1348,17 +1381,29 @@ fn render_extension_node_at(
+@@ -1348,17 +1385,29 @@ fn render_extension_node_at(
                      render_extension_node_at(g, next, slot, owner, id, child, depth + 1),
                  );
              }
@@ -233,7 +303,7 @@ index e4b9377..b1ea55b 100644
          }
          "heading" => {
              let title = node["title"].as_str().unwrap_or_default();
-@@ -1366,7 +1411,7 @@ fn render_extension_node_at(
+@@ -1366,7 +1415,7 @@ fn render_extension_node_at(
              if let Some(desc) = node["description"].as_str().filter(|s| !s.is_empty()) {
                  box_div = g.child(box_div, g.text(desc, 12.0, 0.0, MUTED));
              }
@@ -242,7 +312,7 @@ index e4b9377..b1ea55b 100644
          }
          "text" => {
              let text = node["text"].as_str().unwrap_or_default();
-@@ -1378,7 +1423,7 @@ fn render_extension_node_at(
+@@ -1378,7 +1427,7 @@ fn render_extension_node_at(
                  Some("link") => LINK,
                  _ => TEXT,
              };
@@ -251,7 +321,7 @@ index e4b9377..b1ea55b 100644
          }
          "notice" => {
              let text = node["text"].as_str().unwrap_or_default();
-@@ -1389,7 +1434,7 @@ fn render_extension_node_at(
+@@ -1389,7 +1438,7 @@ fn render_extension_node_at(
              };
              let icon = g.valid_icon(node).unwrap_or(icon);
              let content = g.rich_text(&[(text, None)], 12.0, color, |_| {});
@@ -260,8 +330,25 @@ index e4b9377..b1ea55b 100644
          }
          "switch" => {
              let action = node["action"].as_str().unwrap_or("toggle");
+@@ -1492,6 +1541,16 @@ fn render_ui_node(g: &Gpui, plugin: &'static str, key: &'static str, node: &Valu
+                 g.div()
+             }
+         }
++        "image" => {
++            let src = node["src"].as_str().unwrap_or_default();
++            let size = node["size"].as_f64().unwrap_or(48.0) as f32;
++            let radius = node["radius"].as_f64().unwrap_or(8.0) as f32;
++            if src.is_empty() {
++                g.div()
++            } else {
++                g.rounded_image_with_radius(src, size, radius)
++            }
++        }
+         "heading" => {
+             let title = node["title"].as_str().unwrap_or_default();
+             let mut box_div = g.child(g.stack(4.0), g.text(title, 16.0, 500.0, TEXT));
 diff --git a/crates/equicord-loader/src/plugin_api/profile_sections.rs b/crates/equicord-loader/src/plugin_api/profile_sections.rs
-index 3817f9d..741c779 100644
+index 3817f9d..cb800be 100644
 --- a/crates/equicord-loader/src/plugin_api/profile_sections.rs
 +++ b/crates/equicord-loader/src/plugin_api/profile_sections.rs
 @@ -21,6 +21,7 @@ use crate::utils::ops::{Mem, Op, Reg};
@@ -272,7 +359,7 @@ index 3817f9d..741c779 100644
  static CARD_USER: AtomicUsize = AtomicUsize::new(0);
  static MEMBER_SINCE_TRAMP: AtomicUsize = AtomicUsize::new(0);
  static SCOPE_USER: AtomicU64 = AtomicU64::new(0);
-@@ -850,6 +851,40 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
+@@ -850,6 +851,42 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
      result
  }
  
@@ -281,10 +368,11 @@ index 3817f9d..741c779 100644
 +    // SAFETY: set before the entry is patched.
 +    let original: Body = unsafe { core::mem::transmute(MODAL_SCOPE_TRAMP.load(Ordering::Acquire)) };
 +    let user = card_user(card);
-+    SCOPE_SIDE_BAR.store(false, Ordering::Relaxed);
-+    SCOPE_USER.store(user, Ordering::Relaxed);
++    let previous_user = SCOPE_USER.swap(user, Ordering::Relaxed);
++    let previous_sidebar = SCOPE_SIDE_BAR.swap(false, Ordering::Relaxed);
 +    let result = original(out, card, a, b, cx);
-+    SCOPE_USER.store(0, Ordering::Relaxed);
++    SCOPE_USER.store(previous_user, Ordering::Relaxed);
++    SCOPE_SIDE_BAR.store(previous_sidebar, Ordering::Relaxed);
 +    result
 +}
 +
@@ -303,17 +391,18 @@ index 3817f9d..741c779 100644
 +    // SAFETY: set before the entry is patched.
 +    let original: About = unsafe { core::mem::transmute(MODAL_SCOPE_TRAMP.load(Ordering::Acquire)) };
 +    let user = card_user(card);
-+    SCOPE_SIDE_BAR.store(false, Ordering::Relaxed);
-+    SCOPE_USER.store(user, Ordering::Relaxed);
++    let previous_user = SCOPE_USER.swap(user, Ordering::Relaxed);
++    let previous_sidebar = SCOPE_SIDE_BAR.swap(false, Ordering::Relaxed);
 +    let result = original(out, card, a, b, c, d, e, f);
-+    SCOPE_USER.store(0, Ordering::Relaxed);
++    SCOPE_USER.store(previous_user, Ordering::Relaxed);
++    SCOPE_SIDE_BAR.store(previous_sidebar, Ordering::Relaxed);
 +    result
 +}
 +
  #[cfg(all(target_arch = "x86_64", windows))]
  extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize, cx: usize) -> *mut u8 {
      // SAFETY: set before the entry is patched.
-@@ -903,6 +938,15 @@ pub fn install(image: &Image) -> String {
+@@ -903,6 +940,15 @@ pub fn install(image: &Image) -> String {
      );
      let member_since = locate_member_since(image, bodies.popout_any);
      if let Ok(found) = member_since {
@@ -329,7 +418,7 @@ index 3817f9d..741c779 100644
          targets.push((
              found.dates,
              member_since_detour as *const () as usize,
-@@ -924,6 +968,7 @@ pub fn install(image: &Image) -> String {
+@@ -924,6 +970,7 @@ pub fn install(image: &Image) -> String {
          ),
          Err((target, err)) => {
              MEMBER_SINCE_TRAMP.store(0, Ordering::Relaxed);
