@@ -12,7 +12,7 @@ index 49f0f6c..af4d938 100644
          | (UiBoxStyle & { type: "card"; gap?: number; padding?: number; bordered?: boolean; children: UiNode[]; })
          | { type: "divider"; vertical?: boolean; height?: number; }
 diff --git a/crates/equicord-loader/src/api/rest.rs b/crates/equicord-loader/src/api/rest.rs
-index 1ac91bb..bf1ab18 100644
+index 1ac91bb..dd792d1 100644
 --- a/crates/equicord-loader/src/api/rest.rs
 +++ b/crates/equicord-loader/src/api/rest.rs
 @@ -62,19 +62,26 @@ pub fn send(request: &str, done: impl FnOnce(Result<Response, String>) + Send +
@@ -65,15 +65,27 @@ index 1ac91bb..bf1ab18 100644
      done(Err("RestAPI is not available on this platform yet".to_owned()));
  }
  
-@@ -238,7 +245,7 @@ pub fn download(url: &str) -> Option<Vec<u8>> {
+@@ -236,9 +243,9 @@ pub fn download(url: &str) -> Option<Vec<u8>> {
+     if !is_allowed_external_url(url) {
+         return None;
      }
-     #[cfg(target_os = "macos")]
+-    #[cfg(target_os = "macos")]
++    #[cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
      {
 -        macos_http::download(url)
 +        curl_http::download(url)
      }
      #[cfg(windows)]
      {
+@@ -254,7 +261,7 @@ pub fn download(url: &str) -> Option<Vec<u8>> {
+         );
+         rx.recv_timeout(std::time::Duration::from_secs(15)).ok().flatten()
+     }
+-    #[cfg(target_os = "linux")]
++    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
+     {
+         let out = std::process::Command::new("curl")
+             .env_remove("DYLD_INSERT_LIBRARIES")
 @@ -272,8 +279,8 @@ pub fn download(url: &str) -> Option<Vec<u8>> {
      }
  }
