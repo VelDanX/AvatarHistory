@@ -16,6 +16,12 @@ TypeScript plugin port of the web plugin for
 
    The Linux `fetch` transport links `libcurl`, so building Equicord-2 on Linux
    needs its development package (`libcurl.so` / `libcurl4-openssl-dev`).
+
+   The patch is written against Equicord-2 commit
+   `da66399dfdd6b77b1893fb5c56263cb03041c43f` (the snapshot tested here).
+   Newer Equicord-2 `dev` snapshots moved the REST/fetch code and already carry
+   their own Linux transport; rebase the UI hunks onto them if you update the
+   loader.
 2. Copy this plugin directory into the Equicord-2 checkout as
    `plugins/avatarHistory/`, then build:
 
@@ -39,6 +45,12 @@ Use a Phoenix build the Equicord-2 locators know: the pinned canary
 `2.0.101700` (ELF build-id `2180a002f939fee877cd86b89ceb35515a019651`). Other
 builds can fail to locate the settings tab or profile hooks and then show no
 image nodes or sections.
+
+Tested on Linux with Equicord-2 `da66399` + this patch and Phoenix 2.0.101700:
+the plugin loads, records avatars from gateway `READY`/events, re-runs gap fill
+and recent pull after `READY`, validates CDN avatars with native `fetch` HEAD
+(200 for live, 404 for missing) and degrades cleanly when authenticated
+`RestAPI` is unavailable.
 
 ## What this port does
 
