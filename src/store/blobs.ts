@@ -193,6 +193,38 @@ export function cancelBlobFetches(userId: string, recs: AvatarRecord[]): void {
     }
 }
 
+/** Moves a cached copy when a same-image hash replacement rewrites a record's
+ *  hash; the blob key includes the hash, so leaving the old key behind would
+ *  orphan the copy and make the new record re-download or lose it. */
+export async function migrateBlobHash(userId: string, oldHash: string, newHash: string): Promise<boolean> {
+    const oldKey = blobKeyFor(userId, oldHash);
+    const newKey = blobKeyFor(userId, newHash);
+    if (oldKey === newKey) return true;
+    try {
+        const blob = await get<Blob>(oldKey);
+        if (!blob) return false;
+        await set(newKey, blob);
+        await del(oldKey).catch(e => log.debug("Removing old avatar blob key failed", userId, oldHash, e));
+        return true;
+    } catch (e) {
+        log.debug("Migrating avatar blob key failed", userId, oldHash, e);
+        return false;
+    }
+}
+
+/** Reads the local copy as bytes for same-image comparison without a network
+ *  request. */
+export async function readAvatarBlobBytes(userId: string, rec: AvatarRecord): Promise<Uint8Array | null> {
+    if (!rec.hasBlob) return null;
+    try {
+        const blob = await get<Blob>(blobKeyFor(userId, rec.hash));
+        if (!blob) return null;
+        return new Uint8Array(await blob.arrayBuffer());
+    } catch {
+        return null;
+    }
+}
+
 export async function fetchAvatarBlob(userId: string, rec: AvatarRecord): Promise<Blob | null> {
     if (!isStoreHydrated()) return null;
     const key = blobKeyFor(userId, rec.hash);

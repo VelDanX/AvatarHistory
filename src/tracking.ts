@@ -8,7 +8,7 @@ import { Logger } from "@utils/Logger";
 import { User } from "@vencord/discord-types";
 import { Constants, RelationshipStore, RestAPI, showToast, UserStore } from "@webpack/common";
 
-import { avatarFormatsFor } from "./cdnUrl";
+import { avatarFormatsFor, buildAvatarUrlFallbacks } from "./cdnUrl";
 import { AVATAR_ATTEMPT_LIMIT, AVATAR_ATTEMPT_TTL_MS, CDN_RETRY_DELAY_MS, DEFAULT_POLL_INTERVAL_SECONDS, GAP_FILL_STAGGER_MS, MAX_POLL_INTERVAL_MS, MIN_POLL_INTERVAL_MS } from "./config";
 import { autoPollIntervalMs, sweepTargetIds } from "./poll";
 import { setPollSettingsListener, settings,setTrackSelfListener } from "./settings";
@@ -16,6 +16,8 @@ import {
     buildAvatarRecord,
     fetchAvatarBlob,
     getHistory,
+    migrateBlobHash,
+    readAvatarBlobBytes,
     getStoreGeneration,
     getTrackedUsers,
     isTracked,
@@ -24,12 +26,14 @@ import {
     sameHash,
     setLastSeen,
     setTracked,
-    trackedUsers
+    trackedUsers,
+    updateRecord
 } from "./store";
 import { BackgroundSync } from "./sync/bgSync";
 import { checkCdnFormat, purgeInvalidRecords } from "./sync/cdn";
 import { pullRecentFromServer } from "./sync/recentSync";
 import { clearSeenAvatars } from "./sync/sniffer";
+import type { AvatarRecord } from "./store";
 
 const log = new Logger("AvatarHistory");
 
@@ -120,6 +124,36 @@ export function forgetAvatarEvidence(userId: string, hash?: string): void {
     clearSeenAvatars(userId, hash);
 }
 
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+}
+
+/** Fetches the 256px image bytes for same-image comparison. On the CDN a
+ *  successful response allows CORS; a missing one rejects, which is enough for
+ *  a comparison attempt (null = inconclusive). */
+async function fetchAvatarBytesForCompare(
+    userId: string,
+    hash: string,
+    preferredFormat: AvatarRecord["format"],
+    avatarId?: string
+): Promise<Uint8Array | null> {
+    const formats = [preferredFormat, ...avatarFormatsFor(preferredFormat)]
+        .filter((format, index, all) => all.indexOf(format) === index);
+    for (const format of formats) {
+        for (const url of buildAvatarUrlFallbacks(userId, hash, format, avatarId, [256])) {
+            try {
+                const res = await fetch(url, { credentials: "omit" });
+                if (!res.ok) continue;
+                const bytes = new Uint8Array(await res.arrayBuffer());
+                if (bytes.length) return bytes;
+            } catch { }
+        }
+    }
+    return null;
+}
+
 export async function recordUserAvatar(user: User): Promise<void> {
     if (!user.avatar) return;
     const generation = getStoreGeneration();
@@ -148,6 +182,50 @@ export async function recordUserAvatar(user: User): Promise<void> {
         }
         if (typeof ok === "string") rec.format = ok;
         cdn = ok === null ? "inconclusive" : "ok";
+
+        // USER_UPDATE and similar events can carry a new avatar hash even when
+        // the actual picture did not change (banner/nickname updates or a
+        // canonical/spec twin). Compare the bytes with the current newest
+        // record and replace its hash in place instead of adding a duplicate.
+        const newest = getHistory(user.id)[0];
+        if (newest && !sameHash(newest.hash, rec.hash)) {
+            const newBytes = await fetchAvatarBytesForCompare(
+                user.id,
+                rec.hash,
+                rec.format,
+                undefined
+            );
+            if (generation !== getStoreGeneration()) return;
+            if (newBytes) {
+                const oldBytes = await readAvatarBlobBytes(user.id, newest)
+                    ?? await fetchAvatarBytesForCompare(
+                        user.id,
+                        newest.hash,
+                        newest.format,
+                        newest.avatarId
+                    );
+                if (generation !== getStoreGeneration()) return;
+                if (oldBytes && bytesEqual(oldBytes, newBytes)) {
+                    const hadBlob = newest.hasBlob;
+                    const migrated = hadBlob ? await migrateBlobHash(user.id, newest.hash, rec.hash) : true;
+                    if (generation !== getStoreGeneration()) return;
+                    updateRecord(user.id, newest, {
+                        hash: rec.hash,
+                        avatarId: undefined,
+                        format: hadBlob ? newest.format : rec.format,
+                        size: hadBlob ? newest.size : rec.size,
+                        width: hadBlob ? newest.width : rec.width,
+                        height: hadBlob ? newest.height : rec.height,
+                        ...(hadBlob && !migrated ? { hasBlob: false } : {}),
+                    });
+                    setLastSeen(user.id);
+                    const live = getHistory(user.id)[0];
+                    if (live && !live.hasBlob) void fetchAvatarBlob(user.id, live);
+                    log.info(`Updated current avatar hash for ${user.id} from ${newest.hash} to ${rec.hash} (same image)`);
+                    return;
+                }
+            }
+        }
     }
     await recordAvatarSeen(user.id, rec);
     if (generation !== getStoreGeneration()) return;

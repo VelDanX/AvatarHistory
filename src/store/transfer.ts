@@ -136,8 +136,37 @@ export async function parseImport(data: string): Promise<number> {
     }
     const now = Date.now();
     let imported = 0;
+    let changed = false;
     const snapshots = new Map<string, UserHistory | undefined>();
     const importedBlobKeys: string[] = [];
+
+    const importBlob = async (userId: string, rec: AvatarRecord, allowExisting: boolean): Promise<void> => {
+        const rawDataUrl = blobData.get(`${userId}:${rec.hash.toLowerCase()}`);
+        if (typeof rawDataUrl !== "string" || !IMPORT_BLOB_RE.test(rawDataUrl)
+            || rawDataUrl.length > MAX_IMPORT_DATA_URL_CHARS) return;
+        const key = blobKeyFor(userId, rec.hash);
+        if (!allowExisting && await get<Blob>(key)) return;
+        try {
+            const blob = await (await fetch(rawDataUrl)).blob();
+            const type = (blob.type ?? "").toLowerCase();
+            if (!/^image\/(png|gif|webp)$/.test(type)) return;
+            if (blob.size > BLOB_BUDGET_BYTES) {
+                updateRecord(userId, rec, { size: blob.size });
+                return;
+            }
+            measureIfNeeded(userId, rec, blob);
+            const stored = await cacheBlobWithinBudget(userId, rec, key, blob);
+            if (stored) {
+                importedBlobKeys.push(key);
+                changed = true;
+            } else {
+                updateRecord(userId, rec, { size: blob.size });
+            }
+        } catch (e) {
+            log.debug("parseImport blob decode failed", userId, rec.hash, e);
+        }
+    };
+
     try {
         for (const [userId, recs] of userEntries) {
             if (!IMPORT_USER_ID_RE.test(userId) || !Array.isArray(recs)) continue;
@@ -149,6 +178,18 @@ export async function parseImport(data: string): Promise<number> {
                 if (existing.some(r => sameHash(r.hash, clean.hash)) || fresh.some(r => sameHash(r.hash, clean.hash))) continue;
                 fresh.push(clean);
             }
+            // Re-importing an export must be able to restore local copies for
+            // records that are already in history (missing blob or no blob yet).
+            for (const rec of existing) {
+                if (!blobData.has(`${userId}:${rec.hash.toLowerCase()}`)) continue;
+                const key = blobKeyFor(userId, rec.hash);
+                const storedBlob = rec.hasBlob ? await get<Blob>(key) : null;
+                if (storedBlob) continue;
+                if (!snapshots.has(userId)) snapshots.set(userId, history[userId]);
+                const beforeKeys = importedBlobKeys.length;
+                await importBlob(userId, rec, false);
+                if (importedBlobKeys.length > beforeKeys) changed = true;
+            }
             if (!fresh.length) continue;
             if (!snapshots.has(userId)) snapshots.set(userId, history[userId]);
             // Keep the local lastSeenAt: imported records are historical and carry no
@@ -156,27 +197,10 @@ export async function parseImport(data: string): Promise<number> {
             const records = [...existing, ...fresh].sort((a, b) => b.timestamp - a.timestamp);
             history[userId] = { records, lastSeenAt: getLastSeenAt(userId) };
             imported += fresh.length;
-            for (const rec of fresh) {
-                const rawDataUrl = blobData.get(`${userId}:${rec.hash}`);
-                if (typeof rawDataUrl !== "string" || !IMPORT_BLOB_RE.test(rawDataUrl)
-                    || rawDataUrl.length > MAX_IMPORT_DATA_URL_CHARS) continue;
-                try {
-                    const blob = await (await fetch(rawDataUrl)).blob();
-                    const type = (blob.type ?? "").toLowerCase();
-                    if (!/^image\/(png|gif|webp)$/.test(type)) continue;
-                    if (blob.size <= BLOB_BUDGET_BYTES) {
-                        measureIfNeeded(userId, rec, blob);
-                        const key = blobKeyFor(userId, rec.hash);
-                        const stored = await cacheBlobWithinBudget(userId, rec, key, blob);
-                        if (stored) importedBlobKeys.push(key);
-                        else updateRecord(userId, rec, { size: blob.size });
-                    }
-                } catch (e) {
-                    log.debug("parseImport blob decode failed", userId, rec.hash, e);
-                }
-            }
+            changed = true;
+            for (const rec of fresh) await importBlob(userId, rec, false);
         }
-        if (!imported) return 0;
+        if (!changed) return 0;
         notifyListeners();
         await persistHistory();
         return imported;
