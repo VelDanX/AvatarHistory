@@ -11,6 +11,20 @@ import { log } from "@utils/Logger";
 import { confirmAction, openModal } from "@utils/modal";
 import { downloadToDownloads, showToast } from "@utils/native";
 
+import {
+    blobAssetPath,
+    blobKeyFor,
+    cachedBlobBytes,
+    cachedBlobCount,
+    cachedObjectPathCount,
+    ensureAvatarBlob,
+    hasLocalBlob,
+    isImageUnavailable,
+    objectUrlCacheLimit,
+    cacheBudgetBytes,
+    readBlobDataUrl,
+    touchBlobPath
+} from "./blobs";
 import { avatarUrlForRecord, buildAvatarUrl, buildAvatarUrlFallbacks, recordCdnSize } from "./cdn";
 import { bytesToDataUrl, fetchImageBytes } from "./image";
 import { getFriendIds } from "./poll";
@@ -62,7 +76,9 @@ interface LightboxState {
     confirm: "delete" | "clear" | "set" | null;
     confirmHash: string | null;
     more: boolean;
+    imageMenu: boolean;
     setting: boolean;
+    railToken: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -154,19 +170,83 @@ function avatarUrlForOverview(userId: string, size = 64): string {
         );
     }
     const latest = getHistory(userId)[0];
-    if (latest) return avatarUrlForRecord(userId, latest, recordCdnSize(latest, size));
+    if (latest) return imageSrcFor(userId, latest, recordCdnSize(latest, size));
     return defaultAvatarUrl(userId);
 }
 
-export function historyStats(): { users: number; records: number; } {
-    let users = 0;
-    let records = 0;
-    for (const entry of Object.values(history)) {
-        if (!entry.records.length) continue;
-        users++;
-        records += entry.records.length;
+/** Local blob asset when cached, otherwise CDN URL + a background repair attempt. */
+function imageSrcFor(userId: string, rec: AvatarRecord, cdnSize: number): string {
+    if (hasLocalBlob(userId, rec)) {
+        touchBlobPath(userId, rec);
+        return blobAssetPath(userId, rec);
     }
-    return { users, records };
+    if (!isImageUnavailable(userId, rec)) void ensureAvatarBlob(userId, rec);
+    return avatarUrlForRecord(userId, rec, cdnSize);
+}
+
+function placeholderTexts(rec: AvatarRecord, scale: number): Equicord.UiNode[] {
+    const date = new Date(rec.timestamp);
+    const when = `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+    const year = String(date.getFullYear());
+    const big = scale >= 200;
+    const tiny = scale < 90;
+    return [
+        {
+            type: "text",
+            text: tiny ? when : "Invalid image",
+            size: tiny ? 9 : big ? 30 : Math.max(7, Math.round(scale * 0.13)),
+            weight: 600,
+            color: "#d7e3db"
+        },
+        ...(tiny ? [] : [{
+            type: "text",
+            text: when,
+            size: big ? 46 : Math.max(9, Math.round(scale * 0.17)),
+            weight: 600,
+            color: "#eef4f0"
+        } as Equicord.UiNode]),
+        ...(big ? [{
+            type: "text",
+            text: year,
+            size: 28,
+            color: "#b9c9c0"
+        } as Equicord.UiNode] : [])
+    ];
+}
+
+function placeholderTile(rec: AvatarRecord, size: number, radius: number): Equicord.UiNode {
+    return {
+        type: "stack",
+        width: size,
+        height: size,
+        radius,
+        background: "#456b58",
+        align: "center",
+        justify: "center",
+        gap: 0,
+        overflowHidden: true,
+        children: placeholderTexts(rec, size)
+    };
+}
+
+function placeholderStage(rec: AvatarRecord, stage: { max: number; }): Equicord.UiNode {
+    return {
+        type: "stack",
+        fitSquare: stage,
+        background: "#456b58",
+        align: "center",
+        justify: "center",
+        gap: 4,
+        action: "stage",
+        rightAction: "image-menu",
+        children: placeholderTexts(rec, 512)
+    };
+}
+
+export function historyStats(): { users: number; records: number; } {
+    let records = 0;
+    for (const entry of Object.values(history)) records += entry.records.length;
+    return { users: Object.keys(history).length, records };
 }
 
 export function confirmResetHistory(): void {
@@ -184,6 +264,8 @@ export function confirmResetHistory(): void {
 }
 
 async function avatarDataUrl(userId: string, rec: AvatarRecord): Promise<string | null> {
+    const local = readBlobDataUrl(userId, rec);
+    if (local) return local;
     const sizes = [recordCdnSize(rec, COPY_SIZE)];
     const urls = buildAvatarUrlFallbacks(userId, rec.hash, rec.format, rec.avatarId, sizes);
     for (const url of urls) {
@@ -225,15 +307,19 @@ async function applyAvatar(userId: string, rec: AvatarRecord): Promise<void> {
 }
 
 async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<void> {
-    if (!downloadToDownloads) {
-        toast("Failed to download avatar", "critical");
-        return;
-    }
     const user = resolveKnownUser(userId);
     const username = user?.username ?? userId;
     const date = new Date(rec.timestamp);
     const filename = `avatar-${username}-${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}-${rec.hash}.${rec.format}`;
     try {
+        if (hasLocalBlob(userId, rec)) {
+            const hostBlobs = (globalThis as any).equicord?.blobs;
+            if (hostBlobs?.saveToDownloads?.(blobKeyFor(userId, rec.hash, rec.format), filename)) return;
+        }
+        if (!downloadToDownloads) {
+            toast("Failed to download avatar", "critical");
+            return;
+        }
         const ok = downloadToDownloads(copyUrlForRecord(userId, rec), filename);
         if (ok === false) toast("Failed to download avatar", "critical");
     } catch (e) {
@@ -357,7 +443,8 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
             ? "Tracked automatically (friend)"
             : tracked ? "Stop tracking changes" : "Track avatar changes";
 
-    const imageUrl = avatarUrlForRecord(userId, rec, recordCdnSize(rec, COPY_SIZE));
+    const imageUrl = imageSrcFor(userId, rec, recordCdnSize(rec, COPY_SIZE));
+    const stageUnavailable = isImageUnavailable(userId, rec);
     const dateMeta = `${formatDateTime(rec.timestamp)}${rec.width > 0 && rec.height > 0 ? ` · ${rec.width}×${rec.height}` : ""}`;
 
     const toolbarButtons: Equicord.UiNode[] = [];
@@ -526,17 +613,20 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
                     align: "center",
                     justify: "center",
                     children: [
-                        {
-                            type: "image",
-                            src: imageUrl,
-                            size: 360,
-                            radius: 0,
-                            fitSquare: stage,
-                            scale: state.zoom,
-                            panX: state.panX,
-                            panY: state.panY,
-                            action: "stage"
-                        }
+                        stageUnavailable
+                            ? placeholderStage(rec, stage)
+                            : {
+                                type: "image",
+                                src: imageUrl,
+                                size: 360,
+                                radius: 0,
+                                fitSquare: stage,
+                                scale: state.zoom,
+                                panX: state.panX,
+                                panY: state.panY,
+                                action: "stage",
+                                rightAction: "image-menu"
+                            }
                     ]
                 },
                 ...(hasNav ? [{
@@ -617,9 +707,50 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
         });
     }
 
+    if (state.imageMenu) {
+        const rows: Equicord.UiNode[] = [];
+        if (isSelf) rows.push(menuRow("Set as avatar", "set"));
+        rows.push(
+            menuRow("Download", "download"),
+            menuRow("Copy URL", "copy"),
+            menuRow("Delete", "delete", true)
+        );
+        children.push({
+            type: "row",
+            absolute: true,
+            left: 0,
+            right: 0,
+            bottom: 82,
+            justify: "center",
+            children: [
+                {
+                    type: "stack",
+                    width: 230,
+                    padding: 8,
+                    gap: 2,
+                    radius: 12,
+                    border: true,
+                    borderColor: "#ffffff1f",
+                    background: "#111214fa",
+                    action: "noop",
+                    children: rows
+                }
+            ]
+        });
+    }
+
     if (!state.confirm && count > 0) {
         const thumbNode = (record: AvatarRecord, i: number): Equicord.UiNode => {
             const active = i === index;
+            const unavailable = isImageUnavailable(userId, record);
+            const imageChild: Equicord.UiNode = unavailable
+                ? placeholderTile(record, RAIL_THUMB_SIZE, 10)
+                : {
+                    type: "image",
+                    src: imageSrcFor(userId, record, recordCdnSize(record, THUMB_REQUEST_SIZE)),
+                    size: RAIL_THUMB_SIZE,
+                    radius: 12
+                };
             return {
                 type: "stack",
                 width: RAIL_SLOT_SIZE,
@@ -634,12 +765,7 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
                 justify: "center",
                 hoverBackground: "#ffffff12",
                 children: [
-                    {
-                        type: "image",
-                        src: avatarUrlForRecord(userId, record, recordCdnSize(record, THUMB_REQUEST_SIZE)),
-                        size: RAIL_THUMB_SIZE,
-                        radius: 12
-                    },
+                    imageChild,
                     {
                         type: "stack",
                         absolute: true,
@@ -653,36 +779,37 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
                 ]
             };
         };
-        const leftThumbs = list.slice(0, index).map((record, i) => thumbNode(record, i));
-        const rightThumbs = list.slice(index + 1).map((record, i) => thumbNode(record, index + 1 + i));
+        const spacer: Equicord.UiNode = {
+            type: "stack",
+            width: "calc(50vw - 42px)",
+            height: 1,
+            children: []
+        };
+        const railChildren: Equicord.UiNode[] = [
+            spacer,
+            ...list.map((record, i) => thumbNode(record, i)),
+            spacer
+        ];
         children.push({
-            type: "row",
+            type: "stack",
             absolute: true,
             left: 0,
             right: 0,
             bottom: 100,
             height: 96,
-            gap: 10,
-            align: "center",
             overflowHidden: true,
             action: "noop",
             children: [
                 {
-                    type: "row",
-                    flexGrow: 1,
+                    type: "scroll",
+                    id: `avh-rail-${state.railToken}`,
+                    horizontal: true,
+                    width: "100vw",
+                    height: 96,
                     gap: 10,
-                    align: "center",
-                    justify: "end",
-                    children: leftThumbs
-                },
-                thumbNode(rec, index),
-                {
-                    type: "row",
-                    flexGrow: 1,
-                    gap: 10,
-                    align: "center",
-                    justify: "start",
-                    children: rightThumbs
+                    paddingY: 16,
+                    scrollOffset: index * (RAIL_SLOT_SIZE + 10),
+                    children: railChildren
                 }
             ]
         });
@@ -763,7 +890,9 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
         confirm: null,
         confirmHash: null,
         more: false,
-        setting: false
+        imageMenu: false,
+        setting: false,
+        railToken: 0
     };
     let lastStageClick = 0;
     let lastActionAt = 0;
@@ -783,9 +912,10 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
 
     const keyHandler = (key: string): void => {
         if (!handle) return;
-        if (state.more) {
+        if (state.more || state.imageMenu) {
             if (key === "escape") {
                 state.more = false;
+                state.imageMenu = false;
                 refresh();
             }
             return;
@@ -843,6 +973,8 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
         state.confirm = null;
         state.confirmHash = null;
         state.more = false;
+        state.imageMenu = false;
+        state.railToken++;
         refresh();
     };
 
@@ -874,8 +1006,9 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 // click on a rail thumb/menu row also reaches the full-screen
                 // backdrop right after the real action. Ignore that echo.
                 if (Date.now() - lastActionAt < 80) return;
-                if (state.more) {
+                if (state.more || state.imageMenu) {
                     state.more = false;
+                    state.imageMenu = false;
                     refresh();
                     return;
                 }
@@ -922,23 +1055,44 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
             }
             if (action === "more") {
                 state.more = !state.more;
+                state.imageMenu = false;
+                state.confirm = null;
+                state.confirmHash = null;
+                refresh();
+                return;
+            }
+            if (action === "image-menu") {
+                state.imageMenu = true;
+                state.more = false;
                 state.confirm = null;
                 state.confirmHash = null;
                 refresh();
                 return;
             }
             if (action === "copy") {
+                if (state.imageMenu) {
+                    state.imageMenu = false;
+                    refresh();
+                }
                 const rec = currentRec();
                 if (!rec) return;
                 copyText(copyUrlForRecord(userId, rec), "Avatar URL copied", "Failed to copy avatar URL");
                 return;
             }
             if (action === "download") {
+                if (state.imageMenu) {
+                    state.imageMenu = false;
+                    refresh();
+                }
                 const rec = currentRec();
                 if (rec) void downloadAvatar(userId, rec);
                 return;
             }
             if (action === "delete") {
+                if (state.imageMenu || state.more) {
+                    state.imageMenu = false;
+                    state.more = false;
+                }
                 const rec = currentRec();
                 if (!rec) return;
                 state.confirm = "delete";
@@ -948,6 +1102,10 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 return;
             }
             if (action === "clear-user") {
+                if (state.imageMenu || state.more) {
+                    state.imageMenu = false;
+                    state.more = false;
+                }
                 state.confirm = "clear";
                 state.confirmHash = null;
                 state.more = false;
@@ -955,6 +1113,10 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 return;
             }
             if (action === "set") {
+                if (state.imageMenu || state.more) {
+                    state.imageMenu = false;
+                    state.more = false;
+                }
                 const rec = currentRec();
                 if (!rec) return;
                 state.confirm = "set";
@@ -1033,6 +1195,10 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 return;
             }
             if (action === "remember") {
+                if (state.imageMenu || state.more) {
+                    state.imageMenu = false;
+                    state.more = false;
+                }
                 state.more = false;
                 refresh();
                 void rememberCurrentAvatar(userId)
@@ -1047,6 +1213,10 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 return;
             }
             if (action === "toggle-track") {
+                if (state.imageMenu || state.more) {
+                    state.imageMenu = false;
+                    state.more = false;
+                }
                 const self = UserStore.getCurrentUser()?.id === userId;
                 const auto = !self && settings.store.trackFriends && isFriend(userId);
                 if (self || auto) return;
@@ -1104,12 +1274,14 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
         background: "#00000040",
         action: `open:${userId}:${index}`,
         children: [
-            {
-                type: "image",
-                src: avatarUrlForRecord(userId, rec, recordCdnSize(rec, THUMB_REQUEST_SIZE)),
-                size: PREVIEW_THUMB_SIZE,
-                radius: 12
-            }
+            isImageUnavailable(userId, rec)
+                ? placeholderTile(rec, PREVIEW_THUMB_SIZE, 10)
+                : {
+                    type: "image",
+                    src: imageSrcFor(userId, rec, recordCdnSize(rec, THUMB_REQUEST_SIZE)),
+                    size: PREVIEW_THUMB_SIZE,
+                    radius: 12
+                }
         ]
     }));
     return {
@@ -1321,8 +1493,20 @@ export function handleTrackedOverviewAction(action: string): void {
     }
 }
 
+let transferBusy: "export" | "import" | null = null;
+
+function formatMb(bytes: number): string {
+    return (bytes / (1024 * 1024)).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1);
+}
+
 export function renderTransfer(): Equicord.UiNode {
     const stats = historyStats();
+    const copies = cachedBlobCount();
+    const used = cachedBlobBytes();
+    const budgetMb = Math.round(cacheBudgetBytes() / (1024 * 1024));
+    const overBudget = budgetMb > 0 && used > budgetMb * 1024 * 1024;
+    const objectUrls = cachedObjectPathCount();
+    const objectUrlLimit = objectUrlCacheLimit();
     return {
         type: "stack",
         gap: 8,
@@ -1335,16 +1519,18 @@ export function renderTransfer(): Equicord.UiNode {
                     {
                         type: "button",
                         id: "avh-transfer-export",
-                        label: "Export all history (JSON)",
+                        label: transferBusy === "export" ? "Exporting…" : "Export all history (JSON)",
                         variant: "secondary",
-                        action: "export"
+                        action: "export",
+                        disabled: transferBusy !== null
                     },
                     {
                         type: "button",
                         id: "avh-transfer-import",
                         label: "Import (JSON)",
                         variant: "secondary",
-                        action: "import"
+                        action: "import",
+                        disabled: transferBusy !== null
                     }
                 ]
             },
@@ -1363,7 +1549,13 @@ export function renderTransfer(): Equicord.UiNode {
                     },
                     {
                         type: "text",
-                        text: "Local copies: not stored by this Equicord-2 build",
+                        text: `Local copies: ${copies} · ${formatMb(used)} MB of ${budgetMb} MB budget${overBudget ? " — over budget, new copies are skipped" : ""}`,
+                        size: 12,
+                        color: overBudget ? "danger" : "muted"
+                    },
+                    {
+                        type: "text",
+                        text: `Object URLs: ${objectUrls} of ${objectUrlLimit} cached`,
                         size: 12,
                         color: "muted"
                     }
@@ -1374,15 +1566,24 @@ export function renderTransfer(): Equicord.UiNode {
 }
 
 async function runExport(): Promise<void> {
+    if (transferBusy) return;
+    transferBusy = "export";
+    redrawSettings();
     try {
         await exportHistoryToFile();
     } catch (e) {
         log.warn("Export avatar history failed", e);
         toast("Failed to export avatar history", "critical");
+    } finally {
+        transferBusy = null;
+        redrawSettings();
     }
 }
 
 async function runImport(): Promise<void> {
+    if (transferBusy) return;
+    transferBusy = "import";
+    redrawSettings();
     try {
         const count = await importHistoryFromFile();
         if (count === null) return;
@@ -1395,13 +1596,14 @@ async function runImport(): Promise<void> {
         const reason = e instanceof Error ? e.message : "";
         toast(reason ? `Failed to import: ${reason}` : "Failed to import avatar history", "critical");
     } finally {
+        transferBusy = null;
         redrawSettings();
     }
 }
 
 export function handleTransferAction(action: string): void {
     if (action === "export") {
-        void runExport().finally(() => redrawSettings());
+        void runExport();
         return;
     }
     if (action === "import") {

@@ -4,8 +4,26 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/** Max size of a single embedded avatar blob accepted from an export file. */
+/** Max size of a single cached avatar blob (per-avatar limit). */
 export const BLOB_BUDGET_BYTES = 10 * 1024 * 1024;
+
+/** Default total budget for locally cached avatar copies. */
+export const DEFAULT_BLOB_CACHE_BUDGET_MB = 512;
+export const MIN_BLOB_CACHE_BUDGET_MB = 32;
+export const MAX_BLOB_CACHE_BUDGET_MB = 4096;
+
+/** Default number of avatar image downloads allowed at once. */
+export const DEFAULT_BLOB_DOWNLOAD_CONCURRENCY = 3;
+export const MIN_BLOB_DOWNLOAD_CONCURRENCY = 1;
+export const MAX_BLOB_DOWNLOAD_CONCURRENCY = 8;
+
+/** Default cache cap for recently viewed avatar paths. */
+export const DEFAULT_OBJECT_URL_CACHE_LIMIT = 64;
+export const MIN_OBJECT_URL_CACHE_LIMIT = 8;
+export const MAX_OBJECT_URL_CACHE_LIMIT = 512;
+
+/** CDN sizes the blob saver tries, best quality first. */
+export const BLOB_FETCH_SIZES = [1024, 512, 256];
 
 /** Import limits: a local file must not be able to exhaust memory or fill the
  *  history with an unbounded number of records. */

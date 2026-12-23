@@ -15,6 +15,9 @@ TypeScript plugin port of the web plugin for
      to the open overlay modal;
    - `equicord.ui.redraw()` (`redrawUi`) so settings components refresh after
      async actions;
+   - per-plugin binary blob storage (`equicord.blobs`) served to GPUI as
+     `equicord/avatars/...` runtime assets, plus `calc(...)` lengths, initial
+     scroll offsets for centered horizontal rails and right-click node actions;
    - clickable `image` nodes and `action` handling in profile sections, profile
      sections in the full profile modal, and `image`/`scroll`/`badge`/`avatar`/
      `dot`/row/hover/action nodes in COMPONENT settings trees;
@@ -87,17 +90,25 @@ image nodes or sections.
 - Profile section with the reference layout: "Avatar history" header, change
   count, arrow and a 4-thumbnail clickable preview that opens the gallery on
   the clicked avatar.
+- Local image copies in `~/.local/share/equicord/plugins-data/avatars/<owner>/`
+  (`cacheBudgetMegabytes`, `downloadConcurrency`, `objectUrlCacheLimit` settings
+  mirror the web plugin): avatars are cached when recorded or first viewed with
+  the best CDN variant (`1024/512/256`), survive deleted CDN hashes, are moved
+  with same-image hash rewrites, included in JSON export/import, and restored
+  when re-importing an export into existing history. Records whose CDN URL and
+  copy are both gone render a dated "Invalid image" placeholder.
 - Full-window transparent lightbox matching the web plugin's layout and
   actions: dark backdrop, top-left info pill (position, live zoom percentage,
   date/time with UTC offset and dimensions), centered square stage with
   Previous/Next arrow buttons, wheel zoom anchored under
   the cursor and double-click 200%/fit toggle, icon-only toolbar with tooltips
-  (Set as avatar for own avatar via `PATCH /users/@me`, Download, Copy URL,
-  Delete, More), active-centered thumbnail rail, record-scoped confirm bars
+  (Set as avatar for own avatar via `PATCH /users/@me`, Download — from the local
+  copy when present, Copy URL, Delete, More), horizontally scrollable
+  thumbnail rail with the active thumb centered, record-scoped confirm bars
   (Delete/Clear/Set), More panel (Remember current avatar, Track/Stop tracking
-  changes, Clear history for this user), and Escape/Left/Right keyboard
-  handling through the overlay key route. Async actions call
-  `equicord.ui.redraw()`.
+  changes, Clear history for this user), right-click image menu (Set as
+  avatar, Download, Copy URL, Delete), and Escape/Left/Right keyboard handling
+  through the overlay key route. Async actions call `equicord.ui.redraw()`.
 - Settings components: tracked users overview (avatar, name, IDs with copy,
   you/friend/manual badge, untrack button for manual users) and history
   transfer/history stats. Setting texts for `pollTracked`, `gatewaySync`,
@@ -116,18 +127,18 @@ image nodes or sections.
   avatar and Set avatar are unavailable there. CDN probing and same-image
   comparison work on Linux x86-64 through the patch's native Rust fetch
   tunnel; on hosts with `RestAPI` those REST paths work normally.
-- No local image blobs or object URLs: Equicord-2 has no DOM/canvas and no
-  blob URLs, so history is metadata-only and images are loaded from Discord
-  CDN URLs by Phoenix. WebP data URLs are not converted to PNG for Set avatar
-  either.
-- The lightbox does not yet support drag panning, edge-click navigation,
-  right-click image context menus or backdrop blur. More opens an inline panel
-  instead of a native context menu, and hover/zoom transitions are instantaneous.
+- Local copies are plain files served through the artwork asset hook rather
+  than DOM object URLs; the object-URL cache setting is shown for parity and
+  tracks recently rendered local paths. WebP data URLs are not converted to
+  PNG for Set avatar.
+- The lightbox does not yet support drag panning, edge-click navigation or
+  backdrop blur. More and the image menu open inline panels instead of native
+  context menus, and hover/zoom transitions are instantaneous.
 - Lightbox keyboard shortcuts rely on the host patch's Linux overlay key route;
   on other hosts they need the `equicord:keydown` event.
-- The overlay modal, `vw`/`vh`/`fitSquare` styles, wheel/key routing, UI node
-  extensions and `ui.redraw()` need the host patch above until Equicord-2
-  grows those node features itself.
+- The overlay modal, `vw`/`vh`/`calc`/`fitSquare` styles, scroll offsets,
+  wheel/key routing, blob assets, UI node extensions and `ui.redraw()` need the
+  host patch above until Equicord-2 grows those node features itself.
 - The plugin stores metadata only in the JSON DataStore; no cloud sync.
 
 ## Checks

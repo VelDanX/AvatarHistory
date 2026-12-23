@@ -11,6 +11,7 @@ import { log } from "@utils/Logger";
 import { showToast } from "@utils/native";
 
 import { BackgroundSync } from "./bgSync";
+import { ensureAvatarBlob, migrateBlobAfterHashChange } from "./blobs";
 import { avatarFormatsFor, buildAvatarUrl, buildAvatarUrlFallbacks } from "./cdn";
 import { bytesEqual, fetchImageBytes, parseImageDimensions } from "./image";
 import {
@@ -385,15 +386,21 @@ export async function recordUserAvatar(user: KnownUser): Promise<void> {
                 );
                 if (generation !== getStoreGeneration()) return;
                 if (oldBytes && bytesEqual(oldBytes, probe.bytes)) {
+                    const hadBlob = newest.hasBlob;
+                    const migrated = migrateBlobAfterHashChange(user.id, newest, rec.hash, newest.format);
+                    const keepOld = hadBlob && migrated;
                     updateRecord(user.id, newest, {
                         hash: rec.hash,
                         avatarId: undefined,
-                        format: rec.format,
-                        size: rec.size,
-                        width: rec.width,
-                        height: rec.height
+                        format: keepOld ? newest.format : rec.format,
+                        size: keepOld ? newest.size : rec.size,
+                        width: keepOld ? newest.width : rec.width,
+                        height: keepOld ? newest.height : rec.height,
+                        ...(hadBlob && !migrated ? { hasBlob: false } : {})
                     });
                     setLastSeen(user.id);
+                    const live = getHistory(user.id)[0];
+                    if (live && !live.hasBlob) void ensureAvatarBlob(user.id, live);
                     log.info(
                         `Updated current avatar hash for ${user.id} from ${newest.hash} to ${rec.hash} (same image)`
                     );
@@ -407,6 +414,8 @@ export async function recordUserAvatar(user: KnownUser): Promise<void> {
     if (generation !== getStoreGeneration()) return;
     setLastSeen(user.id);
     if (!known) log.info(`Recorded avatar ${rec.hash} for ${user.id} (fmt=${rec.format}, cdn=${cdn})`);
+    const newest = getHistory(user.id)[0];
+    if (newest && sameHash(newest.hash, rec.hash) && !newest.hasBlob) void ensureAvatarBlob(user.id, newest);
 }
 
 async function recordAvatarHash(userId: string, hash: string, avatarId?: string): Promise<boolean> {
@@ -436,6 +445,8 @@ async function recordAvatarHash(userId: string, hash: string, avatarId?: string)
     await recordAvatarSeen(userId, rec);
     if (generation !== getStoreGeneration()) return false;
     if (!avatarId) setLastSeen(userId);
+    const newest = getHistory(userId)[0];
+    if (newest && sameHash(newest.hash, rec.hash) && !newest.hasBlob) void ensureAvatarBlob(userId, newest);
     log.info(`Recorded avatar ${rec.hash} for ${userId} (archived)`);
     return true;
 }
@@ -761,6 +772,7 @@ export async function purgeInvalidRecords(
     let paced = false;
     for (const rec of [...getHistory(userId)]) {
         if (generation !== getStoreGeneration()) break;
+        if (rec.hasBlob) continue;
         if (paced && !fetchUnavailable) await sleep(GAP_FILL_STAGGER_MS);
         if (generation !== getStoreGeneration()) break;
         paced = true;

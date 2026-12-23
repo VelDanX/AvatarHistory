@@ -9,9 +9,18 @@ import { log } from "@utils/Logger";
 import { OptionType } from "@utils/types";
 
 import {
+    DEFAULT_BLOB_CACHE_BUDGET_MB,
+    DEFAULT_BLOB_DOWNLOAD_CONCURRENCY,
+    DEFAULT_OBJECT_URL_CACHE_LIMIT,
     DEFAULT_POLL_INTERVAL_MINUTES,
     DEFAULT_POLL_INTERVAL_SECONDS,
+    MAX_BLOB_CACHE_BUDGET_MB,
+    MAX_BLOB_DOWNLOAD_CONCURRENCY,
+    MAX_OBJECT_URL_CACHE_LIMIT,
     MAX_POLL_INTERVAL_MS,
+    MIN_BLOB_CACHE_BUDGET_MB,
+    MIN_BLOB_DOWNLOAD_CONCURRENCY,
+    MIN_OBJECT_URL_CACHE_LIMIT,
     MIN_POLL_INTERVAL_MS
 } from "./config";
 import { autoPollIntervalMs } from "./poll";
@@ -54,6 +63,42 @@ export const settings = definePluginSettings({
         type: OptionType.COMPONENT,
         render: renderTransfer,
         onAction: handleTransferAction
+    },
+    cacheBudgetMegabytes: {
+        type: OptionType.NUMBER,
+        default: DEFAULT_BLOB_CACHE_BUDGET_MB,
+        description: "Total storage budget for local avatar image copies, in MB. Once reached, new copies are not cached; history records and existing copies stay untouched. Current usage is shown above",
+        isValid: (value: number) => {
+            const mb = Number(value);
+            return (Number.isFinite(mb)
+                && mb >= MIN_BLOB_CACHE_BUDGET_MB
+                && mb <= MAX_BLOB_CACHE_BUDGET_MB)
+                || `Cache budget must be between ${MIN_BLOB_CACHE_BUDGET_MB} and ${MAX_BLOB_CACHE_BUDGET_MB} MB`;
+        }
+    },
+    downloadConcurrency: {
+        type: OptionType.NUMBER,
+        default: DEFAULT_BLOB_DOWNLOAD_CONCURRENCY,
+        description: "How many avatar images may download at the same time (1–8). Lower values are gentler on the network and CPU; higher values fill a large history faster",
+        isValid: (value: number) => {
+            const count = Number(value);
+            return (Number.isInteger(count)
+                && count >= MIN_BLOB_DOWNLOAD_CONCURRENCY
+                && count <= MAX_BLOB_DOWNLOAD_CONCURRENCY)
+                || `Concurrency must be a whole number from ${MIN_BLOB_DOWNLOAD_CONCURRENCY} to ${MAX_BLOB_DOWNLOAD_CONCURRENCY}`;
+        }
+    },
+    objectUrlCacheLimit: {
+        type: OptionType.NUMBER,
+        default: DEFAULT_OBJECT_URL_CACHE_LIMIT,
+        description: "How many recently viewed avatar images stay ready as in-memory object URLs (8–512). Visible thumbnails are kept regardless; closing the viewer releases them for eviction",
+        isValid: (value: number) => {
+            const count = Number(value);
+            return (Number.isInteger(count)
+                && count >= MIN_OBJECT_URL_CACHE_LIMIT
+                && count <= MAX_OBJECT_URL_CACHE_LIMIT)
+                || `Object URL cache must be a whole number from ${MIN_OBJECT_URL_CACHE_LIMIT} to ${MAX_OBJECT_URL_CACHE_LIMIT}`;
+        }
     },
     trackSelf: {
         type: OptionType.BOOLEAN,

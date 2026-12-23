@@ -7,6 +7,7 @@
 import { get, set } from "@api/DataStore";
 import { log } from "@utils/Logger";
 
+import { removeBlobForRecord } from "./blobs";
 import { LAST_SEEN_FLUSH_INTERVAL_MS, SEEN_FLUSH_INTERVAL_MS } from "./config";
 import {
     AvatarFormat,
@@ -120,7 +121,7 @@ function normalizeStoredRecord(raw: unknown): AvatarRecord | null {
         timestamp: r.timestamp,
         format,
         size: nonNegative(r.size),
-        hasBlob: false,
+        hasBlob: r.hasBlob === true,
         width: nonNegative(r.width),
         height: nonNegative(r.height)
     };
@@ -414,6 +415,7 @@ export async function removeRecord(userId: string, rec: AvatarRecord): Promise<b
     const next = entry.records.filter(r => r !== live);
     if (next.length) history[userId] = { records: next, lastSeenAt: entry.lastSeenAt };
     else delete history[userId];
+    removeBlobForRecord(userId, live);
     markHistoryDirty();
     notifyListeners();
     return true;
@@ -425,6 +427,7 @@ export async function clearUserHistory(userId: string): Promise<void> {
     const entry = history[userId];
     if (!entry) return;
     delete history[userId];
+    for (const rec of entry.records) removeBlobForRecord(userId, rec);
     notifyListeners();
     await persistHistory();
 }
@@ -432,6 +435,9 @@ export async function clearUserHistory(userId: string): Promise<void> {
 export async function resetAllHistory(): Promise<void> {
     if (!storeHydrated) throw new Error("Avatar history store is not loaded");
     invalidateStoreOperations();
+    for (const [userId, entry] of Object.entries(history)) {
+        for (const rec of entry.records) removeBlobForRecord(userId, rec);
+    }
     for (const key of Object.keys(history)) delete history[key];
     trackedEpoch++;
     trackedUsers = new Set();
