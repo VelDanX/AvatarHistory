@@ -7,10 +7,17 @@ TypeScript plugin port of the web plugin for
 
 1. Apply `patches/equicord2-ui-hooks.patch` to the Equicord-2 checkout. It adds:
 
-   - clickable `image` nodes and `action` handling to profile sections,
-     profile sections in the full profile modal, plus horizontal scroll support
-     for lightbox rails;
-   - `image` nodes in COMPONENT settings trees;
+   - a full-window overlay mode for plugin modals (`overlay: true`), with
+     `vw`/`vh` lengths, `fitSquare` viewport sizing, absolute/percentage layout,
+     border widths, opacity, tooltipped icon buttons, and raw view rendering
+     without the native modal frame;
+   - routing of platform scroll-wheel events and Linux x86-64 Escape/arrow keys
+     to the open overlay modal;
+   - `equicord.ui.redraw()` (`redrawUi`) so settings components refresh after
+     async actions;
+   - clickable `image` nodes and `action` handling in profile sections, profile
+     sections in the full profile modal, and `image`/`scroll`/`badge`/`avatar`/
+     `dot`/row/hover/action nodes in COMPONENT settings trees;
    - the unauthenticated `fetch` tunnel for Linux x86-64 (libcurl) so CDN
      probing and image comparison work there too.
 
@@ -32,9 +39,10 @@ TypeScript plugin port of the web plugin for
    cp dist/plugins/avatarHistory.js ~/.local/share/equicord/plugins/
    ```
 
-   A release build embeds `dist/plugins/avatarHistory.js`; with the `dev`
-   feature the loader also reads `~/.local/share/equicord/plugins/` and reloads
-   on file changes.
+   A release build embeds `dist/plugins/avatarHistory.js` into
+   `libequicord.so`, so run `cargo build --release` again after every plugin
+   bundle. (With the `dev` feature the loader also reads
+   `~/.local/share/equicord/plugins/` and reloads on file changes.)
 3. Run Phoenix with the Equicord-2 loader (on Linux
    `LD_PRELOAD=target/release/libequicord.so discord-phoenix` or
    `target/release/equicord-inject target/release/libequicord.so /path/to/discord-phoenix`).
@@ -79,14 +87,17 @@ image nodes or sections.
 - Profile section with the reference layout: "Avatar history" header, change
   count, arrow and a 4-thumbnail clickable preview that opens the gallery on
   the clicked avatar.
-- Lightbox modal matching the web plugin's layout and actions: position
-  counter, date/time with UTC offset and dimensions, zoom controls (buttons,
-  since the host has no wheel/pan events), Previous/Next, keyboard arrows and
-  Escape when the host emits `equicord:keydown`, Set avatar (own avatar, via
-  `PATCH /users/@me`), Download, Copy URL, record-scoped Delete confirmation,
-  More panel (Remember current avatar, Track/Stop tracking changes, Clear
-  history for this user) and a horizontal thumbnail rail with active
-  highlight.
+- Full-window transparent lightbox matching the web plugin's layout and
+  actions: dark backdrop, top-left info pill (position, live zoom percentage,
+  date/time with UTC offset and dimensions), centered square stage with
+  Previous/Next arrow buttons, wheel zoom anchored under
+  the cursor and double-click 200%/fit toggle, icon-only toolbar with tooltips
+  (Set as avatar for own avatar via `PATCH /users/@me`, Download, Copy URL,
+  Delete, More), active-centered thumbnail rail, record-scoped confirm bars
+  (Delete/Clear/Set), More panel (Remember current avatar, Track/Stop tracking
+  changes, Clear history for this user), and Escape/Left/Right keyboard
+  handling through the overlay key route. Async actions call
+  `equicord.ui.redraw()`.
 - Settings components: tracked users overview (avatar, name, IDs with copy,
   you/friend/manual badge, untrack button for manual users) and history
   transfer/history stats. Setting texts for `pollTracked`, `gatewaySync`,
@@ -109,23 +120,24 @@ image nodes or sections.
   blob URLs, so history is metadata-only and images are loaded from Discord
   CDN URLs by Phoenix. WebP data URLs are not converted to PNG for Set avatar
   either.
-- The lightbox has no wheel zoom, drag panning, edge-click navigation or
-  right-click context menus; zoom uses the − / % / + buttons and More opens
-  an inline panel.
-- Keyboard shortcuts in the lightbox need the host's `equicord:keydown` event
-  (currently Windows only); buttons work everywhere.
-- A few UI hooks (clickable profile previews, profile section click/action
-  handling, horizontal rail, image nodes in COMPONENT settings) need the host
-  patch above until Equicord-2 grows those node features itself.
+- The lightbox does not yet support drag panning, edge-click navigation,
+  right-click image context menus or backdrop blur. More opens an inline panel
+  instead of a native context menu, and hover/zoom transitions are instantaneous.
+- Lightbox keyboard shortcuts rely on the host patch's Linux overlay key route;
+  on other hosts they need the `equicord:keydown` event.
+- The overlay modal, `vw`/`vh`/`fitSquare` styles, wheel/key routing, UI node
+  extensions and `ui.redraw()` need the host patch above until Equicord-2
+  grows those node features itself.
 - The plugin stores metadata only in the JSON DataStore; no cloud sync.
 
 ## Checks
 
 - `pnpm --dir plugins run check` and `pnpm --dir plugins run bundle`.
-- A mock-host test exercises gateway capture, same-image hash replacement,
+- The mock-host test exercises gateway capture, same-image hash replacement,
   duplicate-hash twin skip, image dimension parsing, profile section and
-  lightbox actions, delete/clear confirmations, context-menu rows and the
-  tracked-users overview.
-- Live Phoenix verification with the latest UI revision is pending a closed
-  regular Discord client (Phoenix exits while Electron Discord holds the
-  singleton lock).
+  lightbox actions, wheel/double-click zoom, delete/clear confirmations,
+  context-menu rows and the tracked-users overview.
+- Live Phoenix verification covers the overlay lightbox layout, profile preview,
+  wheel and double-click zoom, menu/navigation actions, confirm bars, Escape
+  handling and the settings tracked-users/transfer components; the regular
+  Equicord web plugin remains the UI reference.

@@ -11,7 +11,7 @@ import { log } from "@utils/Logger";
 import { confirmAction, openModal } from "@utils/modal";
 import { downloadToDownloads, showToast } from "@utils/native";
 
-import { avatarUrlForRecord, buildAvatarUrlFallbacks, recordCdnSize } from "./cdn";
+import { avatarUrlForRecord, buildAvatarUrl, buildAvatarUrlFallbacks, recordCdnSize } from "./cdn";
 import { bytesToDataUrl, fetchImageBytes } from "./image";
 import { getFriendIds } from "./poll";
 import { settings } from "./settings";
@@ -29,11 +29,11 @@ import {
     captureUserFromStore,
     forgetAvatarEvidence,
     isFriend,
-    recordUserAvatar,
     rememberCurrentAvatar,
     resetAndResync,
     resolveKnownUser,
     shouldTrack,
+    recordUserAvatar
 } from "./tracking";
 import { exportHistoryToFile, importHistoryFromFile } from "./transfer";
 import { AvatarRecord, sameHash } from "./types";
@@ -41,14 +41,14 @@ import { AvatarRecord, sameHash } from "./types";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const PREVIEW_COUNT = 4;
 const PREVIEW_THUMB_SIZE = 56;
-const RAIL_THUMB_SIZE = 64;
-const STAGE_FRAME_SIZE = 400;
-const STAGE_IMAGE_BASE = 360;
+const RAIL_THUMB_SIZE = 60;
+const RAIL_SLOT_SIZE = 64;
 const COPY_SIZE = 1024;
 const THUMB_REQUEST_SIZE = 128;
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 4;
-const ZOOM_STEP = 0.5;
+const ZOOM_STEP_FACTOR = 0.00055;
+const WHEEL_DOUBLE_CLICK_MS = 320;
 
 let openHandle: Equicord.CustomModalHandle | null = null;
 let lightboxKeyHandler: ((key: string) => void) | null = null;
@@ -57,10 +57,16 @@ interface LightboxState {
     selectedHash: string | null;
     lastIndex: number;
     zoom: number;
+    panX: number;
+    panY: number;
     confirm: "delete" | "clear" | "set" | null;
     confirmHash: string | null;
     more: boolean;
     setting: boolean;
+}
+
+function clamp(value: number, min: number, max: number): number {
+    return Math.min(max, Math.max(min, value));
 }
 
 function pad2(value: number): string {
@@ -101,6 +107,12 @@ function toast(text: string, kind: "info" | "success" | "warning" | "danger" | "
     }
 }
 
+function redrawSettings(): void {
+    try {
+        (globalThis as any).equicord?.ui?.redraw?.();
+    } catch { }
+}
+
 function copyText(text: string, okMessage: string, failMessage: string): void {
     if (!copyToClipboard) {
         toast(failMessage, "critical");
@@ -118,6 +130,32 @@ function copyText(text: string, okMessage: string, failMessage: string): void {
 
 function copyUrlForRecord(userId: string, rec: AvatarRecord): string {
     return avatarUrlForRecord(userId, rec, recordCdnSize(rec, COPY_SIZE));
+}
+
+function defaultAvatarUrl(userId: string): string {
+    let index = 0;
+    try {
+        index = Number((BigInt(userId) >> 22n) % 6n);
+    } catch {
+        const tail = Number(userId.slice(-6));
+        index = Number.isFinite(tail) ? (tail >> 2) % 6 : 0;
+    }
+    return `https://cdn.discordapp.com/embed/avatars/${index}.png`;
+}
+
+function avatarUrlForOverview(userId: string, size = 64): string {
+    const known = resolveKnownUser(userId);
+    if (known?.avatar) {
+        return buildAvatarUrl(
+            userId,
+            known.avatar,
+            known.avatar.startsWith("a_") ? "gif" : "png",
+            size
+        );
+    }
+    const latest = getHistory(userId)[0];
+    if (latest) return avatarUrlForRecord(userId, latest, recordCdnSize(latest, size));
+    return defaultAvatarUrl(userId);
 }
 
 export function historyStats(): { users: number; records: number; } {
@@ -210,60 +248,86 @@ function resolveSelection(userId: string, state: LightboxState): { list: AvatarR
     let index = state.selectedHash == null
         ? -1
         : list.findIndex(r => sameHash(r.hash, state.selectedHash!));
-    if (index === -1) index = Math.min(Math.max(0, state.lastIndex), list.length - 1);
+    if (index === -1) index = clamp(state.lastIndex, 0, list.length - 1);
     state.lastIndex = index;
     state.selectedHash = list[index].hash;
     return { list, index, rec: list[index] };
+}
+
+function stageConfig(hasNav: boolean): { max: number; marginX: number; marginY: number; } {
+    return { max: 768, marginX: hasNav ? 180 : 48, marginY: 300 };
+}
+
+function menuRow(label: string, action: string | null, danger = false, muted = false): Equicord.UiNode {
+    return {
+        type: "row",
+        gap: 8,
+        align: "center",
+        paddingX: 8,
+        paddingY: 8,
+        radius: 6,
+        ...(action ? { action, hoverBackground: "#ffffff12" } : {}),
+        children: [
+            {
+                type: "text",
+                text: label,
+                size: 14,
+                weight: 500,
+                color: danger ? "#f23f43" : muted ? "muted" : "text"
+            }
+        ]
+    };
 }
 
 function confirmBar(
     text: string,
     okLabel: string,
     okAction: string,
-    cancelAction: string,
     okVariant: "primary" | "danger",
     busy = false,
     busyLabel = okLabel
 ): Equicord.UiNode {
     return {
         type: "row",
-        gap: 10,
+        absolute: true,
+        left: 0,
+        right: 0,
+        bottom: 124,
+        justify: "center",
         align: "center",
-        justify: "between",
-        padding: 10,
-        paddingX: 12,
-        radius: 10,
-        border: true,
-        borderColor: "#f23f4359",
-        background: "#f23f431f",
         children: [
             {
                 type: "row",
-                gap: 8,
+                gap: 10,
                 align: "center",
-                flexGrow: 1,
+                paddingY: 8,
+                paddingX: 12,
+                radius: 12,
+                border: true,
+                borderColor: "#ffffff24",
+                background: "#111214eb",
+                action: "noop",
                 children: [
-                    { type: "icon", icon: "icons/Warning.svg", size: 16, color: "danger" },
-                    { type: "text", text, size: 12, color: "danger", flexGrow: 1 }
+                    { type: "text", text, size: 13, weight: 500, color: "muted" },
+                    {
+                        type: "button",
+                        id: "avh-confirm-ok",
+                        label: busy ? busyLabel : okLabel,
+                        variant: okVariant,
+                        size: "small",
+                        action: okAction,
+                        disabled: busy
+                    },
+                    {
+                        type: "button",
+                        id: "avh-confirm-cancel",
+                        label: "Cancel",
+                        variant: "secondary",
+                        size: "small",
+                        action: "confirm-cancel",
+                        disabled: busy
+                    }
                 ]
-            },
-            {
-                type: "button",
-                id: "avh-confirm-ok",
-                label: busy ? busyLabel : okLabel,
-                variant: okVariant,
-                size: "small",
-                action: okAction,
-                disabled: busy
-            },
-            {
-                type: "button",
-                id: "avh-confirm-cancel",
-                label: "Cancel",
-                variant: "secondary",
-                size: "small",
-                action: cancelAction,
-                disabled: busy
             }
         ]
     };
@@ -275,11 +339,14 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
         return {
             type: "stack",
             gap: 8,
-            children: [{ type: "text", text: "No avatar records for this user.", size: 14, color: "muted" }]
+            children: [{ type: "text", text: "No avatar records for this user." }]
         };
     }
+
     const { list, index, rec } = resolved;
     const count = list.length;
+    const hasNav = count > 1;
+    const stage = stageConfig(hasNav);
     const isSelf = UserStore.getCurrentUser()?.id === userId;
     const tracked = isTracked(userId);
     const autoFriend = !isSelf && settings.store.trackFriends && isFriend(userId);
@@ -290,31 +357,38 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
             ? "Tracked automatically (friend)"
             : tracked ? "Stop tracking changes" : "Track avatar changes";
 
-    const stageUrl = avatarUrlForRecord(userId, rec, recordCdnSize(rec, COPY_SIZE));
-    const imageSize = Math.round(STAGE_IMAGE_BASE * state.zoom);
+    const imageUrl = avatarUrlForRecord(userId, rec, recordCdnSize(rec, COPY_SIZE));
     const dateMeta = `${formatDateTime(rec.timestamp)}${rec.width > 0 && rec.height > 0 ? ` · ${rec.width}×${rec.height}` : ""}`;
 
-    const controls: Equicord.UiNode[] = [];
+    const toolbarButtons: Equicord.UiNode[] = [];
     if (isSelf) {
-        controls.push({
+        toolbarButtons.push({
             type: "button",
             id: "avh-set",
             label: "",
             icon: "icons/PencilSparkle.svg",
-            variant: "secondary",
-            size: "small",
+            tooltip: "Set as avatar",
+            color: "muted",
+            hoverColor: "#ffffff",
+            boxSize: 44,
+            iconSize: 24,
+            radius: 12,
             action: "set",
             disabled: state.setting
         });
     }
-    controls.push(
+    toolbarButtons.push(
         {
             type: "button",
             id: "avh-download",
             label: "",
-            icon: "icons/Download.svg",
-            variant: "secondary",
-            size: "small",
+            icon: "icons/CloudDownload.svg",
+            tooltip: "Download",
+            color: "muted",
+            hoverColor: "#ffffff",
+            boxSize: 44,
+            iconSize: 24,
+            radius: 12,
             action: "download"
         },
         {
@@ -322,8 +396,12 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
             id: "avh-copy",
             label: "",
             icon: "icons/Copy.svg",
-            variant: "secondary",
-            size: "small",
+            tooltip: "Copy URL",
+            color: "muted",
+            hoverColor: "#ffffff",
+            boxSize: 44,
+            iconSize: 24,
+            radius: 12,
             action: "copy"
         },
         {
@@ -331,8 +409,13 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
             id: "avh-delete",
             label: "",
             icon: "icons/Trash.svg",
-            variant: "danger_secondary",
-            size: "small",
+            tooltip: "Delete",
+            color: "#f23f43",
+            hoverColor: "#f23f43",
+            hoverBackground: "#f23f4333",
+            boxSize: 44,
+            iconSize: 24,
+            radius: 12,
             action: "delete"
         },
         {
@@ -340,217 +423,323 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
             id: "avh-more",
             label: "",
             icon: "icons/Settings.svg",
-            variant: "secondary",
-            size: "small",
+            tooltip: "More",
+            color: "muted",
+            hoverColor: "#ffffff",
+            boxSize: 44,
+            iconSize: 24,
+            radius: 12,
             action: "more",
             active: state.more
         }
     );
 
-    const thumbs: Equicord.UiNode[] = list.map((record, i) => ({
-        type: "row",
-        gap: 0,
-        padding: 3,
-        radius: 10,
-        active: i === index,
-        activeBackground: "#5865f240",
-        ...(state.confirm ? {} : { action: `select:${i}` }),
-        children: [
-            {
-                type: "image",
-                src: avatarUrlForRecord(userId, record, recordCdnSize(record, THUMB_REQUEST_SIZE)),
-                size: RAIL_THUMB_SIZE,
-                radius: 8
-            }
-        ]
-    }));
-
-    const bodyChildren: Equicord.UiNode[] = [
+    const children: Equicord.UiNode[] = [
+        {
+            type: "stack",
+            absolute: true,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            background: "#00000000",
+            action: "backdrop",
+            children: []
+        },
         {
             type: "row",
-            gap: 8,
+            absolute: true,
+            top: 20,
+            left: 20,
+            gap: 10,
             align: "center",
-            justify: "between",
-            padding: 8,
-            paddingX: 10,
-            radius: 10,
-            background: "#ffffff0d",
+            paddingY: 8,
+            paddingX: 14,
+            radius: 1000,
+            border: true,
+            borderColor: "#ffffff1a",
+            background: "#0000008c",
+            action: "noop",
             children: [
                 {
                     type: "row",
                     gap: 8,
                     align: "center",
                     children: [
-                        { type: "icon", icon: "icons/Clock.svg", size: 13, color: "muted" },
-                        { type: "text", text: `${index + 1} of ${count}`, size: 12, weight: 600 },
-                        { type: "text", text: dateMeta, size: 12, color: "muted" }
-                    ]
-                },
-                {
-                    type: "row",
-                    gap: 4,
-                    align: "center",
-                    children: [
                         {
-                            type: "button",
-                            id: "avh-zoom-out",
-                            label: "−",
-                            variant: "secondary",
-                            size: "small",
-                            action: "zoom-out",
-                            disabled: state.zoom <= ZOOM_MIN
+                            type: "text",
+                            text: `${index + 1} of ${count}`,
+                            size: 13,
+                            weight: 700,
+                            color: "muted"
                         },
                         {
-                            type: "button",
-                            id: "avh-zoom-reset",
-                            label: `${Math.round(state.zoom * 100)}%`,
-                            variant: "secondary",
-                            size: "small",
-                            action: "zoom-reset"
-                        },
-                        {
-                            type: "button",
-                            id: "avh-zoom-in",
-                            label: "+",
-                            variant: "secondary",
-                            size: "small",
-                            action: "zoom-in",
-                            disabled: state.zoom >= ZOOM_MAX
+                            type: "text",
+                            text: `${Math.round(state.zoom * 100)}%`,
+                            size: 13,
+                            weight: 700,
+                            color: "muted"
                         }
                     ]
+                },
+                { type: "divider", vertical: true, height: 14 },
+                {
+                    type: "text",
+                    text: dateMeta,
+                    size: 13,
+                    weight: 500,
+                    color: "muted"
                 }
             ]
         },
         {
             type: "row",
-            gap: 12,
+            absolute: true,
+            top: 0,
+            right: 0,
+            bottom: 252,
+            left: 0,
+            gap: 14,
+            padding: 24,
             align: "center",
             justify: "center",
             children: [
-                {
+                ...(hasNav ? [{
                     type: "button",
                     id: "avh-prev",
                     label: "",
                     icon: "icons/ChevronSmallLeft.svg",
-                    variant: "secondary",
-                    size: "small",
-                    action: "prev",
-                    disabled: count <= 1
-                },
+                    tooltip: "Previous (←)",
+                    color: "#ffffffcc",
+                    hoverColor: "#ffffff",
+                    boxSize: 44,
+                    iconSize: 16,
+                    radius: 22,
+                    action: "prev"
+                } as Equicord.UiNode] : []),
                 {
                     type: "stack",
-                    width: STAGE_FRAME_SIZE,
-                    height: STAGE_FRAME_SIZE,
-                    padding: 12,
-                    radius: 18,
-                    border: true,
-                    borderColor: "#ffffff1a",
-                    background: "#0000004d",
+                    fitSquare: stage,
+                    radius: 16,
+                    overflowHidden: true,
+                    background: "#00000000",
                     align: "center",
                     justify: "center",
-                    overflowHidden: true,
                     children: [
-                        { type: "image", src: stageUrl, size: imageSize, radius: 14 }
+                        {
+                            type: "image",
+                            src: imageUrl,
+                            size: 360,
+                            radius: 0,
+                            fitSquare: stage,
+                            scale: state.zoom,
+                            panX: state.panX,
+                            panY: state.panY,
+                            action: "stage"
+                        }
                     ]
                 },
-                {
+                ...(hasNav ? [{
                     type: "button",
                     id: "avh-next",
                     label: "",
                     icon: "icons/ChevronSmallRight.svg",
-                    variant: "secondary",
-                    size: "small",
-                    action: "next",
-                    disabled: count <= 1
-                }
+                    tooltip: "Next (→)",
+                    color: "#ffffffcc",
+                    hoverColor: "#ffffff",
+                    boxSize: 44,
+                    iconSize: 16,
+                    radius: 22,
+                    action: "next"
+                } as Equicord.UiNode] : [])
             ]
         },
         {
             type: "row",
-            gap: 6,
-            align: "center",
+            absolute: true,
+            left: 0,
+            right: 0,
+            bottom: 24,
             justify: "center",
-            children: controls
+            align: "center",
+            children: [
+                {
+                    type: "row",
+                    gap: 6,
+                    align: "center",
+                    padding: 8,
+                    radius: 18,
+                    border: true,
+                    borderColor: "#ffffff1f",
+                    background: "#0000009e",
+                    action: "noop",
+                    children: toolbarButtons
+                }
+            ]
         }
     ];
 
     if (state.more) {
-        bodyChildren.push({
-            type: "card",
-            padding: 8,
-            gap: 6,
-            bordered: true,
+        children.push({
+            type: "row",
+            absolute: true,
+            left: 0,
+            right: 0,
+            bottom: 82,
+            justify: "center",
             children: [
                 {
                     type: "stack",
-                    gap: 6,
+                    width: 230,
+                    padding: 8,
+                    gap: 2,
+                    radius: 12,
+                    border: true,
+                    borderColor: "#ffffff1f",
+                    background: "#111214fa",
+                    action: "noop",
                     children: [
                         {
-                            type: "button",
-                            id: "avh-remember",
-                            label: "Remember current avatar",
-                            icon: "icons/Clock.svg",
-                            variant: "secondary",
-                            size: "small",
-                            action: "remember"
+                            type: "stack",
+                            paddingX: 8,
+                            paddingY: 4,
+                            children: [
+                                { type: "text", text: "MANAGE", size: 11, weight: 700, color: "muted" }
+                            ]
                         },
-                        {
-                            type: "button",
-                            id: "avh-track",
-                            label: trackLabel,
-                            icon: "icons/UserSquare.svg",
-                            variant: "secondary",
-                            size: "small",
-                            action: "toggle-track",
-                            disabled: trackingDisabled
-                        },
-                        {
-                            type: "button",
-                            id: "avh-clear-user",
-                            label: "Clear history for this user",
-                            icon: "icons/Trash.svg",
-                            variant: "danger_secondary",
-                            size: "small",
-                            action: "clear-user"
-                        }
+                        menuRow("Remember current avatar", "remember"),
+                        menuRow(trackLabel, trackingDisabled ? null : "toggle-track", false, trackingDisabled),
+                        { type: "divider" },
+                        menuRow("Clear history for this user", "clear-user", true)
                     ]
+                }
+            ]
+        });
+    }
+
+    if (!state.confirm && count > 0) {
+        const thumbNode = (record: AvatarRecord, i: number): Equicord.UiNode => {
+            const active = i === index;
+            return {
+                type: "stack",
+                width: RAIL_SLOT_SIZE,
+                height: RAIL_SLOT_SIZE,
+                radius: 12,
+                overflowHidden: true,
+                background: "#00000040",
+                border: active,
+                borderWidth: active ? 2 : 0,
+                borderColor: "#ffffff",
+                align: "center",
+                justify: "center",
+                hoverBackground: "#ffffff12",
+                children: [
+                    {
+                        type: "image",
+                        src: avatarUrlForRecord(userId, record, recordCdnSize(record, THUMB_REQUEST_SIZE)),
+                        size: RAIL_THUMB_SIZE,
+                        radius: 12
+                    },
+                    {
+                        type: "stack",
+                        absolute: true,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                        left: 0,
+                        action: `select:${i}`,
+                        children: []
+                    }
+                ]
+            };
+        };
+        const leftThumbs = list.slice(0, index).map((record, i) => thumbNode(record, i));
+        const rightThumbs = list.slice(index + 1).map((record, i) => thumbNode(record, index + 1 + i));
+        children.push({
+            type: "row",
+            absolute: true,
+            left: 0,
+            right: 0,
+            bottom: 100,
+            height: 96,
+            gap: 10,
+            align: "center",
+            overflowHidden: true,
+            action: "noop",
+            children: [
+                {
+                    type: "row",
+                    flexGrow: 1,
+                    gap: 10,
+                    align: "center",
+                    justify: "end",
+                    children: leftThumbs
+                },
+                thumbNode(rec, index),
+                {
+                    type: "row",
+                    flexGrow: 1,
+                    gap: 10,
+                    align: "center",
+                    justify: "start",
+                    children: rightThumbs
                 }
             ]
         });
     }
 
     if (state.confirm === "delete") {
-        bodyChildren.push(confirmBar("Delete this avatar?", "Delete", "delete-confirm", "confirm-cancel", "danger"));
+        children.push(confirmBar("Delete this avatar?", "Delete", "delete-confirm", "danger"));
     } else if (state.confirm === "clear") {
-        bodyChildren.push(confirmBar("Clear all history for this user?", "Clear", "clear-confirm", "confirm-cancel", "danger"));
+        children.push(confirmBar("Clear all history for this user?", "Clear", "clear-confirm", "danger"));
     } else if (state.confirm === "set") {
-        bodyChildren.push(confirmBar("Set this avatar on your Discord profile?", "Set avatar", "set-confirm", "confirm-cancel", "primary", state.setting, "Setting…"));
+        children.push(confirmBar(
+            "Set this avatar on your Discord profile?",
+            "Set avatar",
+            "set-confirm",
+            "danger",
+            state.setting,
+            "Setting…"
+        ));
     }
 
     if (state.setting) {
-        bodyChildren.push({
+        children.push({
             type: "row",
-            gap: 8,
-            align: "center",
+            absolute: true,
+            left: 0,
+            right: 0,
+            bottom: 258,
             justify: "center",
             children: [
-                { type: "icon", icon: "icons/CloudUpload.svg", size: 14, color: "brand" },
-                { type: "text", text: "Setting avatar…", size: 12, color: "muted" }
+                {
+                    type: "row",
+                    gap: 10,
+                    align: "center",
+                    paddingY: 14,
+                    paddingX: 22,
+                    radius: 12,
+                    border: true,
+                    borderColor: "#ffffff1f",
+                    background: "#000000b3",
+                    children: [
+                        { type: "icon", icon: "icons/CloudUpload.svg", size: 18, color: "brand" },
+                        { type: "text", text: "Setting avatar…", size: 15, weight: 600, color: "muted" }
+                    ]
+                }
             ]
         });
     }
 
-    bodyChildren.push({
-        type: "scroll",
-        id: "avh-rail",
-        horizontal: true,
-        height: 86,
-        padding: 4,
-        gap: 8,
-        children: thumbs
-    });
-
-    return { type: "stack", gap: 12, children: bodyChildren };
+    return {
+        type: "stack",
+        width: "100vw",
+        height: "100vh",
+        background: "#00000000",
+        gap: 0,
+        stage,
+        children
+    };
 }
 
 export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
@@ -564,15 +753,20 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
 
     closeAvatarHistoryModal();
 
+    const start = clamp(startIndex, 0, initial.length - 1);
     const state: LightboxState = {
-        selectedHash: initial[Math.min(Math.max(0, startIndex), initial.length - 1)]?.hash ?? null,
-        lastIndex: Math.min(Math.max(0, startIndex), initial.length - 1),
-        zoom: 1,
+        selectedHash: initial[start]?.hash ?? null,
+        lastIndex: start,
+        zoom: ZOOM_MIN,
+        panX: 0,
+        panY: 0,
         confirm: null,
         confirmHash: null,
         more: false,
         setting: false
     };
+    let lastStageClick = 0;
+    let lastActionAt = 0;
     let closed = false;
     let unsubscribe: (() => void) | null = null;
     let handle: Equicord.CustomModalHandle | null = null;
@@ -589,6 +783,13 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
 
     const keyHandler = (key: string): void => {
         if (!handle) return;
+        if (state.more) {
+            if (key === "escape") {
+                state.more = false;
+                refresh();
+            }
+            return;
+        }
         if (key === "escape") {
             handle.close();
             return;
@@ -610,22 +811,42 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
         handle.update({ body: buildLightboxBody(userId, state) });
     };
 
+    const resetZoom = (): void => {
+        state.zoom = ZOOM_MIN;
+        state.panX = 0;
+        state.panY = 0;
+    };
+
+    const applyZoom = (target: number, anchorX = 0, anchorY = 0): void => {
+        const next = clamp(target, ZOOM_MIN, ZOOM_MAX);
+        if (Math.abs(next - state.zoom) < 0.001) return;
+        if (next <= ZOOM_MIN + 0.001) {
+            resetZoom();
+            return;
+        }
+        const ratio = next / state.zoom;
+        const limit = (next - 1) / 2;
+        state.panX = clamp(ratio * state.panX + anchorX * (1 - ratio), -limit, limit);
+        state.panY = clamp(ratio * state.panY + anchorY * (1 - ratio), -limit, limit);
+        state.zoom = next;
+    };
+
     const select = (nextIndex: number, wrap = false): void => {
         const list = getHistory(userId);
         if (!list.length) return;
         const next = wrap
             ? (nextIndex + list.length) % list.length
-            : Math.min(Math.max(0, nextIndex), list.length - 1);
+            : clamp(nextIndex, 0, list.length - 1);
         state.selectedHash = list[next].hash;
         state.lastIndex = next;
-        state.zoom = 1;
+        resetZoom();
         state.confirm = null;
         state.confirmHash = null;
         state.more = false;
         refresh();
     };
 
-    const currentRec = () => {
+    const currentRec = (): AvatarRecord | null => {
         const resolved = resolveSelection(userId, state);
         return resolved?.rec ?? null;
     };
@@ -638,15 +859,32 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
     handle = openModal({
         title: `Avatar history — ${displayNameFor(userId)}`,
         size: "xl",
+        overlay: true,
         body: buildLightboxBody(userId, state),
-        footer: [
-            { id: "avh-footer-close", label: "Close", variant: "secondary", action: "close" }
-        ],
-        onAction(action: string) {
+        footer: [],
+        onAction(action: string, value?: string) {
             const current = handle;
             if (!current) return;
-            if (action === "close") {
+            if (action === "noop") {
+                lastActionAt = Date.now();
+                return;
+            }
+            if (action === "backdrop") {
+                // GPUI sends the same mouse-up to overlapping hitboxes, so a
+                // click on a rail thumb/menu row also reaches the full-screen
+                // backdrop right after the real action. Ignore that echo.
+                if (Date.now() - lastActionAt < 80) return;
+                if (state.more) {
+                    state.more = false;
+                    refresh();
+                    return;
+                }
                 current.close();
+                return;
+            }
+            lastActionAt = Date.now();
+            if (action === "key") {
+                keyHandler(String(value ?? "").toLowerCase());
                 return;
             }
             if (action === "prev" || action === "next") {
@@ -661,19 +899,25 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 if (Number.isInteger(index)) select(index);
                 return;
             }
-            if (action === "zoom-in") {
-                state.zoom = Math.min(ZOOM_MAX, state.zoom + ZOOM_STEP);
+            if (action === "wheel") {
+                const parts = String(value ?? "").split(",").map(Number);
+                const [, deltaY, anchorX, anchorY] = parts;
+                if (!Number.isFinite(deltaY)) return;
+                const factor = Math.exp(-deltaY * ZOOM_STEP_FACTOR);
+                applyZoom(state.zoom * factor, Number.isFinite(anchorX) ? anchorX : 0, Number.isFinite(anchorY) ? anchorY : 0);
                 refresh();
                 return;
             }
-            if (action === "zoom-out") {
-                state.zoom = Math.max(ZOOM_MIN, state.zoom - ZOOM_STEP);
-                refresh();
-                return;
-            }
-            if (action === "zoom-reset") {
-                state.zoom = ZOOM_MIN;
-                refresh();
+            if (action === "stage") {
+                const now = Date.now();
+                if (now - lastStageClick <= WHEEL_DOUBLE_CLICK_MS) {
+                    if (state.zoom > ZOOM_MIN) resetZoom();
+                    else applyZoom(2, 0, 0);
+                    refresh();
+                    lastStageClick = 0;
+                } else {
+                    lastStageClick = now;
+                }
                 return;
             }
             if (action === "more") {
@@ -829,10 +1073,6 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
     refresh();
 }
 
-export function handleLightboxKey(key: string): void {
-    lightboxKeyHandler?.(key.toLowerCase());
-}
-
 export function closeAvatarHistoryModal(): void {
     const handle = openHandle;
     if (!handle) return;
@@ -845,6 +1085,10 @@ export function closeAvatarHistoryModal(): void {
     }
 }
 
+export function handleLightboxKey(key: string): void {
+    lightboxKeyHandler?.(key.toLowerCase());
+}
+
 export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): Equicord.UiNode | null {
     if (typeof userId !== "string" || !userId) return null;
     if (shouldTrack(userId)) captureUserFromStore(userId);
@@ -852,39 +1096,41 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
     if (!recs.length) return null;
     const count = recs.length;
     const thumbs: Equicord.UiNode[] = recs.slice(0, PREVIEW_COUNT).map((rec, index) => ({
-        type: "row",
-        gap: 0,
-        padding: 2,
+        type: "stack",
+        width: PREVIEW_THUMB_SIZE,
+        height: PREVIEW_THUMB_SIZE,
         radius: 12,
+        overflowHidden: true,
+        background: "#00000040",
         action: `open:${userId}:${index}`,
         children: [
             {
                 type: "image",
                 src: avatarUrlForRecord(userId, rec, recordCdnSize(rec, THUMB_REQUEST_SIZE)),
                 size: PREVIEW_THUMB_SIZE,
-                radius: 10
+                radius: 12
             }
         ]
     }));
     return {
-        type: "card",
-        padding: 10,
+        type: "stack",
+        width: "100%",
         gap: 8,
-        bordered: true,
         children: [
             {
                 type: "row",
-                gap: 6,
-                justify: "between",
+                width: "100%",
+                gap: 8,
                 align: "center",
+                padding: 4,
                 action: `open:${userId}:0`,
                 children: [
-                    { type: "text", text: "Avatar history", size: 14, weight: 700, flexGrow: 1 },
+                    { type: "text", text: "AVATAR HISTORY", size: 14, weight: 700, color: "muted" },
                     { type: "text", text: `${count} ${count === 1 ? "change" : "changes"}`, size: 12, color: "muted" },
                     { type: "icon", icon: "icons/ChevronSmallRight.svg", size: 14, color: "muted" }
                 ]
             },
-            { type: "row", gap: 6, children: thumbs }
+            { type: "row", width: "100%", gap: 8, wrap: true, children: thumbs }
         ]
     };
 }
@@ -920,10 +1166,10 @@ interface OverviewEntry {
 function overviewEntries(): OverviewEntry[] {
     const self = UserStore.getCurrentUser();
     const ids = new Set<string>();
+    for (const id of listTrackedUsers()) ids.add(id);
     if (settings.store.trackFriends) {
         for (const id of getFriendIds()) ids.add(id);
     }
-    for (const id of listTrackedUsers()) ids.add(id);
     if (self && settings.store.trackSelf) ids.add(self.id);
     const entries: OverviewEntry[] = [...ids].map(id => {
         const source = self && id === self.id
@@ -940,6 +1186,13 @@ function overviewEntries(): OverviewEntry[] {
     return entries;
 }
 
+function sourceBadge(source: "self" | "friend" | "manual"): Equicord.UiNode {
+    const text = source === "self" ? "YOU" : source === "friend" ? "FRIEND" : "MANUAL";
+    const color = source === "self" ? "#a5b0ff" : source === "friend" ? "#65bd82" : "#faa61a";
+    const bg = source === "self" ? "#5865f233" : source === "friend" ? "#3ba55c2e" : "#faa61a29";
+    return { type: "badge", text, color, bg };
+}
+
 export function renderTrackedOverview(): Equicord.UiNode {
     const entries = overviewEntries();
     const children: Equicord.UiNode[] = [
@@ -948,8 +1201,8 @@ export function renderTrackedOverview(): Equicord.UiNode {
             gap: 8,
             align: "center",
             children: [
-                { type: "text", text: "Tracked users", size: 14, weight: 700 },
-                { type: "badge", text: String(entries.length), color: "muted" }
+                { type: "text", text: "Tracked users", size: 15, weight: 600 },
+                { type: "badge", text: String(entries.length), color: "muted", bg: "#ffffff1a" }
             ]
         }
     ];
@@ -958,36 +1211,23 @@ export function renderTrackedOverview(): Equicord.UiNode {
         children.push({
             type: "text",
             text: "Nothing tracked yet — enable a toggle above or use right-click → \"Track avatar changes\".",
-            size: 12,
+            size: 13,
             color: "muted"
         });
         return { type: "stack", gap: 8, children };
     }
 
     const rows: Equicord.UiNode[] = entries.map(entry => {
-        const known = resolveKnownUser(entry.id);
-        const latest = getHistory(entry.id)[0];
-        const avatarUrl = known?.avatar
-            ? `https://cdn.discordapp.com/avatars/${entry.id}/${known.avatar}.${known.avatar.startsWith("a_") ? "gif" : "png"}?size=64`
-            : latest
-                ? avatarUrlForRecord(entry.id, latest, recordCdnSize(latest, 64))
-                : null;
-        const right: Equicord.UiNode[] = [
-            {
-                type: "badge",
-                text: entry.source === "self" ? "you" : entry.source === "friend" ? "friend" : "manual",
-                color: "muted",
-                bg: entry.source === "self" ? "#5865f22e" : undefined
-            }
-        ];
+        const right: Equicord.UiNode[] = [sourceBadge(entry.source)];
         if (entry.source === "manual") {
             right.push({
                 type: "button",
                 id: `avh-overview-untrack-${entry.id}`,
                 label: "",
                 icon: "icons/Trash.svg",
-                size: "small",
-                variant: "danger_secondary",
+                tooltip: "Remove from tracking",
+                color: "muted",
+                hoverColor: "danger",
                 action: `untrack:${entry.id}`
             });
         }
@@ -996,6 +1236,11 @@ export function renderTrackedOverview(): Equicord.UiNode {
             gap: 8,
             align: "center",
             justify: "between",
+            paddingX: 6,
+            paddingY: 4,
+            radius: 8,
+            hover: true,
+            hoverBackground: "#ffffff0d",
             children: [
                 {
                     type: "row",
@@ -1003,18 +1248,36 @@ export function renderTrackedOverview(): Equicord.UiNode {
                     align: "center",
                     flexGrow: 1,
                     children: [
-                        avatarUrl
-                            ? { type: "image", src: avatarUrl, size: 32, radius: 16 }
-                            : { type: "icon", icon: "icons/UserClock.svg", size: 18, color: "muted" },
+                        {
+                            type: "image",
+                            src: avatarUrlForOverview(entry.id, 64),
+                            size: 28,
+                            radius: 14
+                        },
                         {
                             type: "stack",
                             gap: 2,
+                            flexGrow: 1,
                             children: [
-                                { type: "text", text: entry.name, size: 13, weight: 500 },
+                                {
+                                    type: "text",
+                                    text: entry.name,
+                                    size: 13,
+                                    weight: 500,
+                                    flexGrow: 1,
+                                    width: "100%",
+                                    overflowHidden: true
+                                },
                                 {
                                     type: "row",
                                     gap: 4,
                                     align: "center",
+                                    paddingX: 6,
+                                    paddingY: 1,
+                                    radius: 6,
+                                    background: "#ffffff1a",
+                                    hover: true,
+                                    hoverBackground: "#ffffff2e",
                                     action: `copy-id:${entry.id}`,
                                     children: [
                                         { type: "icon", icon: "icons/Copy.svg", size: 11, color: "muted" },
@@ -1029,7 +1292,14 @@ export function renderTrackedOverview(): Equicord.UiNode {
             ]
         };
     });
-    children.push({ type: "card", padding: 10, gap: 6, bordered: true, children: rows });
+
+    children.push({
+        type: "scroll",
+        id: "avh-tracked-list",
+        maxHeight: 260,
+        gap: 4,
+        children: rows
+    });
     return { type: "stack", gap: 8, children };
 }
 
@@ -1042,7 +1312,9 @@ export function handleTrackedOverviewAction(action: string): void {
     if (action.startsWith("untrack:")) {
         const userId = action.slice(8);
         if (!userId) return;
-        void setTracked(userId, false).catch(e => {
+        void setTracked(userId, false).then(() => {
+            redrawSettings();
+        }).catch(e => {
             log.warn("Failed to untrack user", userId, e);
             toast("Failed to update tracking", "critical");
         });
@@ -1064,7 +1336,6 @@ export function renderTransfer(): Equicord.UiNode {
                         type: "button",
                         id: "avh-transfer-export",
                         label: "Export all history (JSON)",
-                        icon: "icons/Download.svg",
                         variant: "secondary",
                         action: "export"
                     },
@@ -1072,7 +1343,6 @@ export function renderTransfer(): Equicord.UiNode {
                         type: "button",
                         id: "avh-transfer-import",
                         label: "Import (JSON)",
-                        icon: "icons/CloudUpload.svg",
                         variant: "secondary",
                         action: "import"
                     }
@@ -1093,8 +1363,8 @@ export function renderTransfer(): Equicord.UiNode {
                     },
                     {
                         type: "text",
-                        text: "Local image copies and object URLs are not stored by this Equicord-2 build",
-                        size: 11,
+                        text: "Local copies: not stored by this Equicord-2 build",
+                        size: 12,
                         color: "muted"
                     }
                 ]
@@ -1105,8 +1375,7 @@ export function renderTransfer(): Equicord.UiNode {
 
 async function runExport(): Promise<void> {
     try {
-        const saved = await exportHistoryToFile();
-        if (!saved) toast("Failed to export avatar history", "critical");
+        await exportHistoryToFile();
     } catch (e) {
         log.warn("Export avatar history failed", e);
         toast("Failed to export avatar history", "critical");
@@ -1125,12 +1394,14 @@ async function runImport(): Promise<void> {
         log.warn("Import avatar history failed", e);
         const reason = e instanceof Error ? e.message : "";
         toast(reason ? `Failed to import: ${reason}` : "Failed to import avatar history", "critical");
+    } finally {
+        redrawSettings();
     }
 }
 
 export function handleTransferAction(action: string): void {
     if (action === "export") {
-        void runExport();
+        void runExport().finally(() => redrawSettings());
         return;
     }
     if (action === "import") {
