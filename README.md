@@ -10,9 +10,9 @@ TypeScript plugin port of the web plugin for
    - clickable `image` nodes and `action` handling to profile sections,
      profile sections in the full profile modal, plus horizontal scroll support
      for lightbox rails;
-   - image nodes in COMPONENT settings trees;
+   - `image` nodes in COMPONENT settings trees;
    - the unauthenticated `fetch` tunnel for Linux x86-64 (libcurl) so CDN
-     probing works there too.
+     probing and image comparison work there too.
 
    The Linux `fetch` transport links `libcurl`, so building Equicord-2 on Linux
    needs its development package (`libcurl.so` / `libcurl4-openssl-dev`).
@@ -46,12 +46,6 @@ Use a Phoenix build the Equicord-2 locators know: the pinned canary
 builds can fail to locate the settings tab or profile hooks and then show no
 image nodes or sections.
 
-Tested on Linux with Equicord-2 `da66399` + this patch and Phoenix 2.0.101700:
-the plugin loads, records avatars from gateway `READY`/events, re-runs gap fill
-and recent pull after `READY`, validates CDN avatars with native `fetch` HEAD
-(200 for live, 404 for missing) and degrades cleanly when authenticated
-`RestAPI` is unavailable.
-
 ## What this port does
 
 - Tracks your own avatar, explicitly tracked users and optionally all friends.
@@ -60,36 +54,78 @@ and recent pull after `READY`, validates CDN avatars with native `fetch` HEAD
   `PRESENCE_UPDATE`.
 - Stores metadata in `@api/DataStore` under the same keys as the web plugin
   (`vc-avh-history`, `vc-avh-tracked`, history version 2).
-- Probes avatars on the CDN with `fetch` HEAD requests when the host supports
-  it (Linux x86-64 through the patch's native Rust libcurl tunnel), validates
-  the hash and records the format that actually exists; falls back to
-  optimistic recording with one clear log line when `fetch` is unavailable.
+- Probes avatars on the CDN with `fetch` GET requests of the 256 px variant
+  when the host supports it (Linux x86-64 through the patch's native Rust
+  libcurl tunnel), walking gif/webp/png and archived/plain URLs. It validates
+  the hash, records the format that actually exists, its dimensions parsed
+  from the PNG/GIF/WebP header and payload byte size; when `fetch` is
+  unavailable it logs one line and records optimistically.
+- Compares the actual 256 px CDN bytes when an event carries a new avatar hash
+  (for example a `USER_UPDATE` caused by a banner/nickname change where only
+  the hash differs) with the stored current avatar. If the picture is
+  identical, it replaces the current record's hash in place instead of adding
+  a duplicate history entry; the newest `/users/@me/avatars` entry that is
+  only a twin of the live hash is skipped like in the web plugin.
+- Removes records whose CDN URL definitively stops resolving (paced GET probes
+  on startup for own history, recent sync and reset; inconclusive or network
+  errors never delete anything).
 - Polls tracked users through `RestAPI` and syncs your archived avatars from
   `/users/@me/avatars` when the host exposes REST. Equicord-2 on Linux has no
   authenticated `RestAPI` yet, so those paths stop after one clear log line;
-  gateway, store capture and CDN probing keep working.
+  gateway capture, profile capture and CDN probing keep working.
 - Re-runs the startup gap fill and recent-avatar pull when gateway `READY`
   arrives, because the plugin starts before Phoenix has its current user or
   cached friends.
-- Profile section with a 4-thumbnail clickable preview, change count, last
-  change date, header shortcut and Browse history / Copy current URL buttons.
-- History modal (lightbox) with large preview, format/archive badges, date and
-  hash metadata, Previous/Next, Copy URL, Open, Download, inline-confirm Delete
-  and a horizontal scrollable thumbnail rail with active highlight.
-- Context menu rows for viewing history, remembering the current avatar,
-  tracking/untracking a user, syncing recent avatars and resetting all history
-  (where the host exposes user context menus).
+- Profile section with the reference layout: "Avatar history" header, change
+  count, arrow and a 4-thumbnail clickable preview that opens the gallery on
+  the clicked avatar.
+- Lightbox modal matching the web plugin's layout and actions: position
+  counter, date/time with UTC offset and dimensions, zoom controls (buttons,
+  since the host has no wheel/pan events), Previous/Next, keyboard arrows and
+  Escape when the host emits `equicord:keydown`, Set avatar (own avatar, via
+  `PATCH /users/@me`), Download, Copy URL, record-scoped Delete confirmation,
+  More panel (Remember current avatar, Track/Stop tracking changes, Clear
+  history for this user) and a horizontal thumbnail rail with active
+  highlight.
+- Settings components: tracked users overview (avatar, name, IDs with copy,
+  you/friend/manual badge, untrack button for manual users) and history
+  transfer/history stats. Setting texts for `pollTracked`, `gatewaySync`,
+  `pollIntervalMode` and `pollIntervalSeconds` follow the web plugin.
+- Context menu rows: Remember current avatar, Track/Stop tracking avatar
+  changes (disabled when friend auto-tracking covers the user), Sync recent
+  avatars from Discord and Reset avatar history (all users, confirmation) for
+  the current user.
 - JSON export/import in the same `version: 1` shape as the web plugin
-  (metadata only; blobs are exported empty and ignored on import).
+  (metadata only; no local image blobs in this host).
 
 ## Known host limits
 
-- Equicord-2 on Linux has no authenticated `RestAPI`, so background API
-  re-checks and `/users/@me/avatars` sync are disabled there. CDN probing works
-  on Linux x86-64 through the patch's native Rust fetch tunnel.
-- No local image blobs or `Set avatar` yet: Equicord-2 has no DOM/canvas and
-  no blob URLs; images are loaded from Discord CDN URLs by Phoenix.
-- The plugin is metadata-only in the LevelDB-free JSON DataStore; no cloud
-  sync.
-- A few UI hooks (clickable profile previews and the horizontal rail) need the
-  host patch above until Equicord-2 grows those node features itself.
+- Equicord-2 on Linux has no authenticated `RestAPI` yet, so background API
+  re-checks, `/users/@me/avatars` sync, REST fallback for Remember current
+  avatar and Set avatar are unavailable there. CDN probing and same-image
+  comparison work on Linux x86-64 through the patch's native Rust fetch
+  tunnel; on hosts with `RestAPI` those REST paths work normally.
+- No local image blobs or object URLs: Equicord-2 has no DOM/canvas and no
+  blob URLs, so history is metadata-only and images are loaded from Discord
+  CDN URLs by Phoenix. WebP data URLs are not converted to PNG for Set avatar
+  either.
+- The lightbox has no wheel zoom, drag panning, edge-click navigation or
+  right-click context menus; zoom uses the − / % / + buttons and More opens
+  an inline panel.
+- Keyboard shortcuts in the lightbox need the host's `equicord:keydown` event
+  (currently Windows only); buttons work everywhere.
+- A few UI hooks (clickable profile previews, profile section click/action
+  handling, horizontal rail, image nodes in COMPONENT settings) need the host
+  patch above until Equicord-2 grows those node features itself.
+- The plugin stores metadata only in the JSON DataStore; no cloud sync.
+
+## Checks
+
+- `pnpm --dir plugins run check` and `pnpm --dir plugins run bundle`.
+- A mock-host test exercises gateway capture, same-image hash replacement,
+  duplicate-hash twin skip, image dimension parsing, profile section and
+  lightbox actions, delete/clear confirmations, context-menu rows and the
+  tracked-users overview.
+- Live Phoenix verification with the latest UI revision is pending a closed
+  regular Discord client (Phoenix exits while Electron Discord holds the
+  singleton lock).

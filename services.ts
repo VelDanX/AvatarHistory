@@ -16,7 +16,9 @@ import {
 } from "./store";
 import {
     fillHistoryGaps,
+    forgetAvatarEvidence,
     pullRecentFromServer,
+    purgeInvalidRecords,
     recordUserAvatar,
     resetTrackingSession,
     resolvePollIntervalMs,
@@ -91,7 +93,14 @@ export function startAvatarHistory(): void {
         const usable = loaded && myGen === generation;
         if (usable) {
             storeLoaded = true;
-            if (UserStore.getCurrentUser()?.id) void pullRecentFromServer();
+            const self = UserStore.getCurrentUser();
+            if (self?.id) void pullRecentFromServer();
+            // Self only: other users' records are still back-fill candidates,
+            // and a purge would eat the ones whose CDN copy is already gone.
+            if (self) {
+                void purgeInvalidRecords(self.id, rec => forgetAvatarEvidence(self.id, rec.hash))
+                    .catch(e => log.warn("Startup: failed to purge invalid avatars", e));
+            }
         }
         resolveReady(usable);
     });

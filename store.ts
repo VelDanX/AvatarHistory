@@ -98,6 +98,7 @@ export async function setTracked(userId: string, on: boolean): Promise<void> {
         await persistTrackedSet(next);
         if (epoch !== trackedEpoch) return;
         trackedUsers = next;
+        notifyListeners();
     });
 }
 

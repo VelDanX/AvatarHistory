@@ -5,6 +5,7 @@
  */
 
 import { addContextMenuItem } from "@api/ContextMenu";
+import { addGatewayListener } from "@api/Gateway";
 import { addProfileSection, removeProfileSection } from "@api/ProfileSections";
 import { UserStore } from "@api/Stores";
 import { log } from "@utils/Logger";
@@ -13,7 +14,7 @@ import definePlugin from "@utils/types";
 
 import { startAvatarHistory, stopAvatarHistory, whenStoreLoaded } from "./services";
 import { settings } from "./settings";
-import { getHistory, isTracked, setTracked } from "./store";
+import { isTracked, setTracked } from "./store";
 import {
     fillHistoryGaps,
     isFriend,
@@ -24,7 +25,7 @@ import {
     syncRecentNow
 } from "./tracking";
 import type { KnownUser } from "./tracking";
-import { closeAvatarHistoryModal, confirmResetHistory, handleExtensionClick, openAvatarHistoryModal, renderProfileSection } from "./ui";
+import { closeAvatarHistoryModal, confirmResetHistory, handleExtensionClick, handleLightboxKey, renderProfileSection } from "./ui";
 
 const cleanups: Array<() => void> = [];
 
@@ -36,18 +37,9 @@ function toast(text: string, kind: "info" | "success" | "warning" | "danger" | "
     }
 }
 
-function rememberFromMenu(userId: string): void {
-    whenStoreLoaded(() => {
-        const before = getHistory(userId).length;
-        void rememberUserAvatar(userId).then(() => {
-            const after = getHistory(userId).length;
-            if (after > before) toast("AvatarHistory: current avatar recorded", "success");
-            else toast("AvatarHistory: current avatar is already up to date", "info");
-        }).catch(e => {
-            const message = e instanceof Error ? e.message : "failed to record avatar";
-            log.warn(`Remember current avatar: failed for ${userId}`, e);
-            toast(`AvatarHistory: ${message}`, "warning");
-        });
+function recordFromMenu(userId: string, what: string): void {
+    void rememberUserAvatar(userId).catch(e => {
+        log.warn(`"${what}": failed to record ${userId}`, e);
     });
 }
 
@@ -80,25 +72,13 @@ function recordFromGateway(source: string, rawUser: unknown): void {
 function registerContextMenus(): void {
     cleanups.push(
         addContextMenuItem("user-context", {
-            id: "avh-view",
-            label: "View avatar history",
-            icon: "icons/Clock.svg",
-            separatorBefore: true,
-            render(context) {
-                const userId = context.userId;
-                return userId && getHistory(userId).length ? {} : null;
-            },
-            onClick(event) {
-                if (event.userId) openAvatarHistoryModal(event.userId);
-            }
-        }),
-        addContextMenuItem("user-context", {
             id: "avh-remember",
             label: "Remember current avatar",
             icon: "icons/Clock.svg",
+            separatorBefore: true,
             render: context => context.userId ? {} : null,
             onClick(event) {
-                if (event.userId) rememberFromMenu(event.userId);
+                if (event.userId) recordFromMenu(event.userId, "Remember current avatar");
             }
         }),
         addContextMenuItem("user-context", {
@@ -111,7 +91,7 @@ function registerContextMenus(): void {
                 const me = UserStore.getCurrentUser();
                 if (me?.id === userId) return null;
                 if (settings.store.trackFriends && isFriend(userId)) {
-                    return { label: "Tracked automatically (friend)" };
+                    return { label: "Tracked automatically (friend)", disabled: true };
                 }
                 return { label: isTracked(userId) ? "Stop tracking avatar changes" : "Track avatar changes" };
             },
@@ -120,21 +100,14 @@ function registerContextMenus(): void {
                 if (!userId) return;
                 const me = UserStore.getCurrentUser();
                 if (me?.id === userId) return;
-                if (settings.store.trackFriends && isFriend(userId)) {
-                    toast("AvatarHistory: friend tracking is enabled in settings", "info");
-                    return;
-                }
+                if (settings.store.trackFriends && isFriend(userId)) return;
                 const next = !isTracked(userId);
                 whenStoreLoaded(() => {
                     void setTracked(userId, next).then(() => {
-                        toast(
-                            next ? "AvatarHistory: tracking avatar changes" : "AvatarHistory: stopped tracking avatar changes",
-                            "success"
-                        );
-                        if (next) rememberFromMenu(userId);
+                        if (next) recordFromMenu(userId, "Track avatar changes");
                     }).catch(e => {
                         log.warn("Failed to update tracking", userId, e);
-                        toast("AvatarHistory: failed to update tracking", "danger");
+                        toast("Failed to update tracking", "critical");
                     });
                 });
             }
@@ -150,7 +123,7 @@ function registerContextMenus(): void {
             onClick() {
                 void syncRecentNow().catch(e => {
                     log.warn("Sync recent avatars: failed", e);
-                    toast("AvatarHistory: failed to sync recent avatars", "danger");
+                    toast("Failed to sync recent avatars", "critical");
                 });
             }
         }),
@@ -172,7 +145,7 @@ function registerContextMenus(): void {
 
 export default definePlugin({
     name: "AvatarHistory",
-    description: "Passively saves avatar history of tracked users and lets you browse it from their profile.",
+    description: "Passively save avatar history of tracked users and browse it from their profile.",
     version: "0.0.7",
     authors: [{ name: "VelDanX", id: "1348551557355933759" }],
     tags: ["Utility"],
@@ -219,6 +192,9 @@ export default definePlugin({
         startAvatarHistory();
         addProfileSection("avatarHistory", renderProfileSection, 10);
         registerContextMenus();
+        cleanups.push(addGatewayListener("equicord:keydown", (data: any) => {
+            if (typeof data?.key === "string") handleLightboxKey(data.key);
+        }));
         log.info("AvatarHistory started");
     },
 

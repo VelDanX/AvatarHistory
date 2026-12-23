@@ -47,13 +47,11 @@ export function setTrackFriendsListener(listener: ((on: boolean) => void) | null
 export const settings = definePluginSettings({
     trackedOverview: {
         type: OptionType.COMPONENT,
-        description: "Overview of tracked users and saved avatar history",
         render: renderTrackedOverview,
         onAction: handleTrackedOverviewAction
     },
     transfer: {
         type: OptionType.COMPONENT,
-        description: "Export, import, sync or reset the whole history",
         render: renderTransfer,
         onAction: handleTransferAction
     },
@@ -79,7 +77,7 @@ export const settings = definePluginSettings({
     pollTracked: {
         type: OptionType.BOOLEAN,
         default: true,
-        description: "Periodically re-check tracked users' avatars through the Discord API. Needs the host's REST support (not available on every platform yet); gateway and store capture keep working either way",
+        description: "Periodically re-check tracked users' avatars in the background. If disabled, avatars of other tracked users only update when you view their profile",
         onChange(value) {
             log.info(`Setting pollTracked → ${value ? "on" : "off"}`);
             pollSettingsChanged();
@@ -88,7 +86,7 @@ export const settings = definePluginSettings({
     gatewaySync: {
         type: OptionType.BOOLEAN,
         default: true,
-        description: "Also read avatars off Discord's gateway stream (USER_UPDATE, GUILD_MEMBER_UPDATE, MESSAGE_CREATE, PRESENCE_UPDATE). Changes of tracked users are caught in the background. With this on, the Auto poll interval becomes a floor of 5 minutes",
+        description: "Also read avatars off Discord's gateway stream (USER_UPDATE, GUILD_MEMBER_UPDATE, MESSAGE_CREATE, PRESENCE_UPDATES): changes of tracked users are caught in the background, even for profiles you never open and messages you never scroll to. With this on, the Auto poll interval becomes a floor of 5 minutes — the sweep is a safety net for what events miss, not the primary source. With it off, none of these four events are read: the sweep, avatars the client renders, and your own avatar changes (trackSelf) are what remains",
         onChange(value) {
             log.info(`Setting gatewaySync → ${value ? "on" : "off"}`);
             pollSettingsChanged();
@@ -100,7 +98,7 @@ export const settings = definePluginSettings({
             { label: "Auto", value: "auto", default: true },
             { label: "Manual", value: "manual" }
         ],
-        description: "How the background re-check interval is chosen. Auto tunes it to the number of tracked users (30 s – 30 min); Manual lets you set a fixed interval",
+        description: "How the background re-check interval is chosen. Auto (default) tunes it to the number of tracked users (30 s – 30 min); Manual lets you set a fixed interval",
         onChange(value) {
             if (value === "manual") {
                 const frozen = Math.round(autoPollIntervalMs(settings.store.trackFriends, settings.store.gatewaySync) / 1000);

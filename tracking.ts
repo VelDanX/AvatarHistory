@@ -11,7 +11,8 @@ import { log } from "@utils/Logger";
 import { showToast } from "@utils/native";
 
 import { BackgroundSync } from "./bgSync";
-import { avatarFormatsFor, buildAvatarUrl } from "./cdn";
+import { avatarFormatsFor, buildAvatarUrl, buildAvatarUrlFallbacks } from "./cdn";
+import { bytesEqual, fetchImageBytes, parseImageDimensions } from "./image";
 import {
     AVATAR_ATTEMPT_LIMIT,
     AVATAR_ATTEMPT_TTL_MS,
@@ -30,12 +31,14 @@ import {
     isTracked,
     listTrackedUsers,
     recordAvatarSeen,
+    removeRecord,
     resetAllHistory,
     setLastSeen,
-    setTracked
+    setTracked,
+    updateRecord
 } from "./store";
-import { buildAvatarRecord, sameHash } from "./types";
-import type { AvatarFormat } from "./types";
+import { buildAvatarRecord, formatFromHash, sameHash } from "./types";
+import type { AvatarFormat, AvatarRecord } from "./types";
 
 export interface KnownUser {
     id: string;
@@ -68,7 +71,16 @@ const avatarAttempts = new Map<string, number>();
 const userRetryAfter = new Map<string, number>();
 const userFailureCount = new Map<string, number>();
 const storeCaptureAt = new Map<string, number>();
-const pendingCdnChecks = new Map<string, Promise<AvatarFormat | false | null>>();
+
+interface CdnProbe {
+    format: AvatarFormat;
+    bytes: Uint8Array;
+    size: number;
+    width: number;
+    height: number;
+}
+
+const pendingCdnChecks = new Map<string, Promise<CdnProbe | false | null>>();
 
 function sleep(ms: number): Promise<void> {
     return new Promise(r => setTimeout(r, ms));
@@ -235,11 +247,14 @@ export function resetTrackingSession(): void {
     restUnavailableLogged = false;
 }
 
-async function probeImageUrl(url: string): Promise<boolean | null> {
+async function probeImageUrl(url: string): Promise<Uint8Array | false | null> {
     if (fetchUnavailable) return null;
     try {
-        const res = await fetch(url, { method: "HEAD" });
-        if (res.ok) return true;
+        const res = await fetch(url, { method: "GET" });
+        if (res.ok) {
+            const bytes = await res.bytes();
+            return bytes && bytes.length ? bytes : null;
+        }
         if (res.status === 404 || res.status === 400) return false;
         return null;
     } catch (e) {
@@ -254,28 +269,37 @@ async function probeImageUrl(url: string): Promise<boolean | null> {
     }
 }
 
-/** Tri-state CDN check: format string = confirmed image, false = confirmed
- *  missing, null = inconclusive (or fetch is unavailable on this host). */
-export async function checkCdnFormat(
+/** Tri-state CDN probe that also keeps the 256px image bytes and its header
+ *  dimensions: format/metadata validation and same-image comparison use one
+ *  request per candidate instead of separate HEAD and GET calls. */
+async function probeCdnAvatar(
     userId: string,
     hash: string,
     formats: AvatarFormat[],
     avatarId?: string
-): Promise<AvatarFormat | false | null> {
+): Promise<CdnProbe | false | null> {
     if (fetchUnavailable) return null;
     const key = `${userId}:${hash}:${avatarId ?? ""}:${formats.join(",")}`;
     const existing = pendingCdnChecks.get(key);
     if (existing) return existing;
-    let promise!: Promise<AvatarFormat | false | null>;
+    let promise!: Promise<CdnProbe | false | null>;
     promise = (async () => {
         for (const fmt of formats) {
             const urls = avatarId
                 ? [buildAvatarUrl(userId, hash, fmt, 256, avatarId), buildAvatarUrl(userId, hash, fmt, 256)]
                 : [buildAvatarUrl(userId, hash, fmt, 256)];
             for (const url of urls) {
-                const probe = await probeImageUrl(url);
-                if (probe === true) return fmt;
-                if (probe === null) return null;
+                const bytes = await probeImageUrl(url);
+                if (bytes === false) continue;
+                if (bytes === null) return null;
+                const dims = parseImageDimensions(bytes, fmt);
+                return {
+                    format: fmt,
+                    bytes,
+                    size: bytes.length,
+                    width: dims?.width ?? 0,
+                    height: dims?.height ?? 0
+                };
             }
         }
         return false as const;
@@ -284,6 +308,36 @@ export async function checkCdnFormat(
     });
     pendingCdnChecks.set(key, promise);
     return promise;
+}
+
+/** Tri-state CDN check: format string = confirmed image, false = confirmed
+ *  missing, null = inconclusive (or fetch is unavailable on this host). */
+export async function checkCdnFormat(
+    userId: string,
+    hash: string,
+    formats: AvatarFormat[],
+    avatarId?: string
+): Promise<AvatarFormat | false | null> {
+    const probe = await probeCdnAvatar(userId, hash, formats, avatarId);
+    return probe === false || probe === null ? probe : probe.format;
+}
+
+async function fetchAvatarBytesForCompare(
+    userId: string,
+    hash: string,
+    preferredFormat: AvatarFormat,
+    avatarId?: string
+): Promise<Uint8Array | null> {
+    const formats: AvatarFormat[] = [preferredFormat, ...avatarFormatsFor(formatFromHash(hash))]
+        .filter((fmt, i, all) => all.indexOf(fmt) === i);
+    for (const format of formats) {
+        const urls = buildAvatarUrlFallbacks(userId, hash, format, avatarId, [256]);
+        for (const url of urls) {
+            const bytes = await fetchImageBytes(url);
+            if (bytes) return bytes;
+        }
+    }
+    return null;
 }
 
 export async function recordUserAvatar(user: KnownUser): Promise<void> {
@@ -298,20 +352,56 @@ export async function recordUserAvatar(user: KnownUser): Promise<void> {
     if (!known) {
         if (!claimAvatarAttempt(user.id, rec.hash)) return;
         const formats = avatarFormatsFor(rec.format);
-        let ok = await checkCdnFormat(user.id, rec.hash, formats);
+        let probe = await probeCdnAvatar(user.id, rec.hash, formats);
         if (generation !== getStoreGeneration()) return;
-        if (ok === false) {
+        if (probe === false) {
             await sleep(CDN_RETRY_DELAY_MS);
             if (generation !== getStoreGeneration()) return;
-            ok = await checkCdnFormat(user.id, rec.hash, formats);
+            probe = await probeCdnAvatar(user.id, rec.hash, formats);
             if (generation !== getStoreGeneration()) return;
         }
-        if (ok === false) {
+        if (probe === false) {
             log.info(`Skipped avatar ${rec.hash}: rejected by Discord (not on CDN)`);
             return;
         }
-        if (typeof ok === "string") rec.format = ok;
-        cdn = ok === null ? "inconclusive" : "ok";
+        if (probe) {
+            rec.format = probe.format;
+            rec.size = probe.size;
+            rec.width = probe.width;
+            rec.height = probe.height;
+
+            // USER_UPDATE (and other events) can carry a new avatar hash even
+            // when only a banner/nickname changed and the picture is the same
+            // (Discord also serves canonical/spec twin hashes). Compare the
+            // actual CDN bytes and replace the current record's hash in place
+            // instead of recording a duplicate history entry.
+            const newest = getHistory(user.id)[0];
+            if (newest && !sameHash(newest.hash, rec.hash)) {
+                const oldBytes = await fetchAvatarBytesForCompare(
+                    user.id,
+                    newest.hash,
+                    probe.format,
+                    newest.avatarId
+                );
+                if (generation !== getStoreGeneration()) return;
+                if (oldBytes && bytesEqual(oldBytes, probe.bytes)) {
+                    updateRecord(user.id, newest, {
+                        hash: rec.hash,
+                        avatarId: undefined,
+                        format: rec.format,
+                        size: rec.size,
+                        width: rec.width,
+                        height: rec.height
+                    });
+                    setLastSeen(user.id);
+                    log.info(
+                        `Updated current avatar hash for ${user.id} from ${newest.hash} to ${rec.hash} (same image)`
+                    );
+                    return;
+                }
+            }
+        }
+        cdn = probe === null ? "inconclusive" : "ok";
     }
     await recordAvatarSeen(user.id, rec);
     if (generation !== getStoreGeneration()) return;
@@ -323,13 +413,29 @@ async function recordAvatarHash(userId: string, hash: string, avatarId?: string)
     const normalized = hash.toLowerCase();
     const generation = getStoreGeneration();
     const rec = buildAvatarRecord(normalized, avatarId);
-    if (getHistory(userId).some(r => sameHash(r.hash, rec.hash))) {
-        setLastSeen(userId);
+    const known = getHistory(userId).find(r => sameHash(r.hash, rec.hash));
+    if (known) {
+        if (!avatarId) setLastSeen(userId);
+        if (avatarId && known.avatarId !== avatarId) {
+            updateRecord(userId, known, { avatarId });
+        }
         return false;
+    }
+    const probe = await probeCdnAvatar(userId, normalized, avatarFormatsFor(rec.format), avatarId);
+    if (generation !== getStoreGeneration()) return false;
+    if (probe === false) {
+        log.info(`Skipped avatar ${rec.hash} for ${userId}: rejected by Discord (not on CDN)`);
+        return false;
+    }
+    if (probe) {
+        rec.format = probe.format;
+        rec.size = probe.size;
+        rec.width = probe.width;
+        rec.height = probe.height;
     }
     await recordAvatarSeen(userId, rec);
     if (generation !== getStoreGeneration()) return false;
-    setLastSeen(userId);
+    if (!avatarId) setLastSeen(userId);
     log.info(`Recorded avatar ${rec.hash} for ${userId} (archived)`);
     return true;
 }
@@ -541,9 +647,14 @@ export async function syncRecentNow(): Promise<number> {
         await pullRecentFromServer();
     }
     const added = Math.max(0, countUserRecords(userId) - before);
+    const removed = await purgeInvalidRecords(userId, rec => forgetAvatarEvidence(userId, rec.hash));
+    const parts = [
+        added > 0 ? `${added} new avatar(s)` : "",
+        removed > 0 ? `${removed} invalid(s) removed` : ""
+    ].filter(Boolean);
     const restNote = triedRest && restUnavailable ? " (Discord API is unavailable on this platform)" : "";
     showToast?.(
-        `AvatarHistory: ${added > 0 ? `${added} new avatar(s)` : "nothing new"}${restNote}`,
+        `AvatarHistory: ${parts.length ? parts.join(", ") : "nothing new"}${restNote}`,
         added > 0 ? "success" : "info"
     );
     return added;
@@ -565,13 +676,18 @@ export async function resetAndResync(): Promise<void> {
         restored = await pullRecentFromServer();
         if (generation !== getStoreGeneration()) return;
     }
-    const self = resolveKnownUser(UserStore.getCurrentUser()?.id ?? "");
+    const selfId = UserStore.getCurrentUser()?.id;
+    const self = resolveKnownUser(selfId ?? "");
     if (self?.avatar) {
         try {
             await recordUserAvatar(self);
         } catch (e) {
             log.warn("Post-reset: failed to record own avatar", e);
         }
+    }
+    if (selfId) {
+        void purgeInvalidRecords(selfId, rec => forgetAvatarEvidence(selfId, rec.hash))
+            .catch(e => log.warn("Post-reset purge failed", e));
     }
     if (restored > 0) showToast?.(`AvatarHistory: ${restored} recent avatar(s) restored`, "success");
 }
@@ -635,9 +751,35 @@ export async function checkUserOnServer(userId: string): Promise<boolean> {
     return false;
 }
 
-/** Context-menu "Remember current avatar": reads from stores, then REST if the
- *  user is not cached yet. Throws when no avatar data can be obtained. */
-export async function rememberUserAvatar(userId: string): Promise<void> {
+/** Removes records whose CDN URL definitively stops resolving. */
+export async function purgeInvalidRecords(
+    userId: string,
+    onRemoved?: (rec: AvatarRecord) => void
+): Promise<number> {
+    const generation = getStoreGeneration();
+    let removed = 0;
+    let paced = false;
+    for (const rec of [...getHistory(userId)]) {
+        if (generation !== getStoreGeneration()) break;
+        if (paced && !fetchUnavailable) await sleep(GAP_FILL_STAGGER_MS);
+        if (generation !== getStoreGeneration()) break;
+        paced = true;
+        const probe = await probeCdnAvatar(userId, rec.hash, avatarFormatsFor(rec.format), rec.avatarId);
+        if (generation !== getStoreGeneration()) break;
+        if (probe !== false) continue;
+        if (await removeRecord(userId, rec)) {
+            removed++;
+            onRemoved?.(rec);
+            log.info(`Removed invalid avatar ${rec.hash} for ${userId}`);
+        }
+    }
+    if (removed) log.info(`Purged ${removed} invalid avatar record(s) for ${userId}`);
+    return removed;
+}
+
+/** "Remember current avatar": reads from stores, then REST if the user is not
+ *  cached yet. Returns false when the user has the default avatar. */
+export async function rememberCurrentAvatar(userId: string): Promise<boolean> {
     if (!isStoreHydrated()) throw new Error("Avatar history store is not loaded");
     let user = resolveKnownUser(userId);
     if (!user || user.avatar === undefined) {
@@ -655,10 +797,15 @@ export async function rememberUserAvatar(userId: string): Promise<void> {
     if (!user || user.avatar === undefined) throw new Error("User data is not cached yet");
     if (user.avatar === null) {
         setLastSeen(userId);
-        return;
+        return false;
     }
-    if (typeof user.avatar !== "string") return;
+    if (typeof user.avatar !== "string") return false;
     await recordUserAvatar(user);
+    return true;
+}
+
+export async function rememberUserAvatar(userId: string): Promise<void> {
+    await rememberCurrentAvatar(userId);
 }
 
 export function startBackgroundSync(ready: Promise<boolean>): void {
