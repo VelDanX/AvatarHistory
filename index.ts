@@ -25,7 +25,7 @@ import {
     syncRecentNow
 } from "./tracking";
 import type { KnownUser } from "./tracking";
-import { closeAvatarHistoryModal, confirmResetHistory, handleExtensionClick, handleLightboxKey, renderProfileSection } from "./ui";
+import { closeAvatarHistoryModal, closeGalleryWindow, confirmResetHistory, handleExtensionClick, handleLightboxKey, renderProfileSection } from "./ui";
 
 const cleanups: Array<() => void> = [];
 
@@ -215,6 +215,7 @@ export default definePlugin({
 
     stop() {
         closeAvatarHistoryModal();
+        closeGalleryWindow();
         removeProfileSection("avatarHistory");
         for (const cleanup of cleanups.splice(0)) {
             try {

@@ -25,8 +25,12 @@ import {
 } from "./config";
 import { autoPollIntervalMs } from "./poll";
 import {
+    handleGalleryAction,
+    handleSettingsPageAction,
     handleTrackedOverviewAction,
     handleTransferAction,
+    renderGallery,
+    renderSettingsPage,
     renderTrackedOverview,
     renderTransfer
 } from "./ui";
@@ -54,13 +58,27 @@ export function setTrackFriendsListener(listener: ((on: boolean) => void) | null
 }
 
 export const settings = definePluginSettings({
+    settingsPage: {
+        type: OptionType.COMPONENT,
+        hidden: true,
+        render: renderSettingsPage,
+        onAction: handleSettingsPageAction
+    },
     trackedOverview: {
         type: OptionType.COMPONENT,
+        hidden: true,
         render: renderTrackedOverview,
         onAction: handleTrackedOverviewAction
     },
+    gallery: {
+        type: OptionType.COMPONENT,
+        hidden: true,
+        render: renderGallery,
+        onAction: handleGalleryAction
+    },
     transfer: {
         type: OptionType.COMPONENT,
+        hidden: true,
         render: renderTransfer,
         onAction: handleTransferAction
     },

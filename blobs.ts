@@ -231,7 +231,9 @@ export function removeBlobForRecord(userId: string, rec: AvatarRecord): void {
     if (pendingBlobs.has(pendingKey)) revokedFetches.add(pendingKey);
     if (!host) return;
     for (const format of new Set<AvatarFormat>([rec.format, "png", "gif", "webp"])) {
-        host.remove(blobKeyFor(userId, rec.hash, format));
+        const key = blobKeyFor(userId, rec.hash, format);
+        recentBlobKeys.delete(key);
+        host.remove(key);
     }
 }
 

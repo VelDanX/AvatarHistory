@@ -70,20 +70,34 @@ const WHEEL_DOUBLE_CLICK_MS = 320;
 
 let openHandle: Equicord.CustomModalHandle | null = null;
 let lightboxKeyHandler: ((key: string) => void) | null = null;
+let galleryModalHandle: Equicord.CustomModalHandle | null = null;
+let galleryLastActionAt = 0;
+let galleryConfirmingDelete = false;
+const gallerySelected = new Set<string>();
+const GALLERY_TILE_SLOT = 60;
+const GALLERY_TILE_SIZE = 56;
+const GALLERY_BRAND = "#5865f2";
 
 interface LightboxState {
-    selectedHash: string | null;
+    selectedKey: string | null;
     lastIndex: number;
     zoom: number;
     panX: number;
     panY: number;
     confirm: "delete" | "clear" | "set" | null;
-    confirmHash: string | null;
+    confirmKey: string | null;
     more: boolean;
     imageMenu: boolean;
     setting: boolean;
     railToken: number;
 }
+
+interface LightboxItem {
+    userId: string;
+    rec: AvatarRecord;
+}
+
+type LightboxSource = { kind: "user"; userId: string; } | { kind: "gallery"; };
 
 function clamp(value: number, min: number, max: number): number {
     return Math.min(max, Math.max(min, value));
@@ -319,7 +333,10 @@ async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<void> 
         if (!hasLocalBlob(userId, rec)) await ensureAvatarBlob(userId, rec).catch(() => false);
         if (hasLocalBlob(userId, rec)) {
             const hostBlobs = (globalThis as any).equicord?.blobs;
-            if (hostBlobs?.saveToDownloads?.(blobKeyFor(userId, rec.hash, rec.format), filename)) return;
+            if (hostBlobs?.saveToDownloads?.(blobKeyFor(userId, rec.hash, rec.format), filename)) {
+                toast("Avatar downloaded", "success");
+                return;
+            }
         }
         if (isImageUnavailable(userId, rec)) {
             copyText(copyUrlForRecord(userId, rec), "Failed to load image, copied URL instead", "Failed to download avatar");
@@ -331,26 +348,45 @@ async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<void> 
         }
         const ok = downloadToDownloads(copyUrlForRecord(userId, rec), filename);
         if (ok === false) toast("Failed to download avatar", "critical");
+        else toast("Downloading avatar…", "info");
     } catch (e) {
         log.warn("Downloading avatar failed", e);
         toast("Failed to download avatar", "critical");
     }
 }
 
-function resolveSelection(userId: string, state: LightboxState): { list: AvatarRecord[]; index: number; rec: AvatarRecord; } | null {
-    const list = getHistory(userId);
+function galleryItems(source: LightboxSource): LightboxItem[] {
+    if (source.kind === "gallery") {
+        return galleryEntries().map(entry => ({ userId: entry.userId, rec: entry.rec }));
+    }
+    return getHistory(source.userId).map(rec => ({ userId: source.userId, rec }));
+}
+
+function lightboxItemKey(item: LightboxItem): string {
+    return `${item.userId}:${item.rec.hash.toLowerCase()}`;
+}
+
+function resolveSelection(source: LightboxSource, state: LightboxState): {
+    list: LightboxItem[];
+    index: number;
+    item: LightboxItem;
+    userId: string;
+    rec: AvatarRecord;
+} | null {
+    const list = galleryItems(source);
     if (!list.length) return null;
-    let index = state.selectedHash == null
+    let index = state.selectedKey == null
         ? -1
-        : list.findIndex(r => sameHash(r.hash, state.selectedHash!));
+        : list.findIndex(item => lightboxItemKey(item) === state.selectedKey);
     if (index === -1) index = clamp(state.lastIndex, 0, list.length - 1);
     state.lastIndex = index;
-    state.selectedHash = list[index].hash;
-    return { list, index, rec: list[index] };
+    const item = list[index];
+    state.selectedKey = lightboxItemKey(item);
+    return { list, index, item, userId: item.userId, rec: item.rec };
 }
 
 function stageConfig(hasNav: boolean): { max: number; marginX: number; marginY: number; } {
-    return { max: 768, marginX: hasNav ? 180 : 48, marginY: 300 };
+    return { max: 768, marginX: hasNav ? 188 : 48, marginY: 300 };
 }
 
 function menuRow(label: string, action: string | null, danger = false, muted = false): Equicord.UiNode {
@@ -428,17 +464,17 @@ function confirmBar(
     };
 }
 
-function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNode {
-    const resolved = resolveSelection(userId, state);
+function buildLightboxBody(source: LightboxSource, state: LightboxState): Equicord.UiNode {
+    const resolved = resolveSelection(source, state);
     if (!resolved) {
         return {
             type: "stack",
             gap: 8,
-            children: [{ type: "text", text: "No avatar records for this user." }]
+            children: [{ type: "text", text: "No avatar records yet." }]
         };
     }
 
-    const { list, index, rec } = resolved;
+    const { list, index, rec, userId } = resolved;
     const count = list.length;
     const hasNav = count > 1;
     const stage = stageConfig(hasNav);
@@ -678,6 +714,88 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
         }
     ];
 
+    if (!state.confirm && count > 0) {
+        const thumbNode = (entry: LightboxItem, i: number): Equicord.UiNode => {
+            const active = i === index;
+            const record = entry.rec;
+            const unavailable = isImageUnavailable(entry.userId, record);
+            const imageChild: Equicord.UiNode = unavailable
+                ? placeholderTile(record, RAIL_THUMB_SIZE, 10)
+                : {
+                    type: "image",
+                    src: imageSrcFor(entry.userId, record, recordCdnSize(record, THUMB_REQUEST_SIZE)),
+                    width: RAIL_THUMB_SIZE,
+                    height: RAIL_THUMB_SIZE,
+                    flexShrink: 0,
+                    size: RAIL_THUMB_SIZE,
+                    radius: 12
+                };
+            return {
+                type: "stack",
+                width: RAIL_SLOT_SIZE,
+                height: RAIL_SLOT_SIZE,
+                flexShrink: 0,
+                radius: 12,
+                overflowHidden: true,
+                background: "#00000040",
+                border: active,
+                borderWidth: active ? 2 : 0,
+                borderColor: "#ffffff",
+                align: "center",
+                justify: "center",
+                hoverBackground: "#ffffff12",
+                children: [
+                    imageChild,
+                    {
+                        type: "stack",
+                        absolute: true,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                        left: 0,
+                        action: `select:${i}`,
+                        children: []
+                    }
+                ]
+            };
+        };
+        const spacer: Equicord.UiNode = {
+            type: "stack",
+            width: "calc(50vw - 42px)",
+            height: 1,
+            flexShrink: 0,
+            children: []
+        };
+        const railChildren: Equicord.UiNode[] = [
+            spacer,
+            ...list.map((entry, i) => thumbNode(entry, i)),
+            spacer
+        ];
+        children.push({
+            type: "stack",
+            absolute: true,
+            left: 0,
+            right: 0,
+            bottom: 100,
+            height: 96,
+            overflowHidden: true,
+            action: "noop",
+            children: [
+                {
+                    type: "scroll",
+                    id: `avh-rail-${state.railToken}`,
+                    horizontal: true,
+                    width: "100vw",
+                    height: 96,
+                    gap: 10,
+                    paddingY: 16,
+                    scrollOffset: index * (RAIL_SLOT_SIZE + 10),
+                    children: railChildren
+                }
+            ]
+        });
+    }
+
     if (state.more) {
         children.push({
             type: "row",
@@ -748,87 +866,6 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
         });
     }
 
-    if (!state.confirm && count > 0) {
-        const thumbNode = (record: AvatarRecord, i: number): Equicord.UiNode => {
-            const active = i === index;
-            const unavailable = isImageUnavailable(userId, record);
-            const imageChild: Equicord.UiNode = unavailable
-                ? placeholderTile(record, RAIL_THUMB_SIZE, 10)
-                : {
-                    type: "image",
-                    src: imageSrcFor(userId, record, recordCdnSize(record, THUMB_REQUEST_SIZE)),
-                    width: RAIL_THUMB_SIZE,
-                    height: RAIL_THUMB_SIZE,
-                    flexShrink: 0,
-                    size: RAIL_THUMB_SIZE,
-                    radius: 12
-                };
-            return {
-                type: "stack",
-                width: RAIL_SLOT_SIZE,
-                height: RAIL_SLOT_SIZE,
-                flexShrink: 0,
-                radius: 12,
-                overflowHidden: true,
-                background: "#00000040",
-                border: active,
-                borderWidth: active ? 2 : 0,
-                borderColor: "#ffffff",
-                align: "center",
-                justify: "center",
-                hoverBackground: "#ffffff12",
-                children: [
-                    imageChild,
-                    {
-                        type: "stack",
-                        absolute: true,
-                        top: 0,
-                        right: 0,
-                        bottom: 0,
-                        left: 0,
-                        action: `select:${i}`,
-                        children: []
-                    }
-                ]
-            };
-        };
-        const spacer: Equicord.UiNode = {
-            type: "stack",
-            width: "calc(50vw - 42px)",
-            height: 1,
-            flexShrink: 0,
-            children: []
-        };
-        const railChildren: Equicord.UiNode[] = [
-            spacer,
-            ...list.map((record, i) => thumbNode(record, i)),
-            spacer
-        ];
-        children.push({
-            type: "stack",
-            absolute: true,
-            left: 0,
-            right: 0,
-            bottom: 100,
-            height: 96,
-            overflowHidden: true,
-            action: "noop",
-            children: [
-                {
-                    type: "scroll",
-                    id: `avh-rail-${state.railToken}`,
-                    horizontal: true,
-                    width: "100vw",
-                    height: 96,
-                    gap: 10,
-                    paddingY: 16,
-                    scrollOffset: index * (RAIL_SLOT_SIZE + 10),
-                    children: railChildren
-                }
-            ]
-        });
-    }
-
     if (state.confirm === "delete") {
         children.push(confirmBar("Delete this avatar?", "Delete", "delete-confirm", "danger"));
     } else if (state.confirm === "clear") {
@@ -883,32 +920,36 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
     };
 }
 
-export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
-    if (!userId) return;
-    if (shouldTrack(userId)) captureUserFromStore(userId);
-    const initial = getHistory(userId);
+function openLightbox(source: LightboxSource, startIndex: number, startKey?: string): void {
+    const initial = galleryItems(source);
     if (!initial.length) {
-        toast("No avatar history for this user yet", "info");
+        toast(source.kind === "gallery" ? "No avatar records yet" : "No avatar history for this user yet", "info");
         return;
     }
 
     closeAvatarHistoryModal();
 
-    const start = clamp(startIndex, 0, initial.length - 1);
+    let start = clamp(startIndex, 0, initial.length - 1);
+    if (startKey) {
+        const found = initial.findIndex(item => lightboxItemKey(item) === startKey);
+        if (found !== -1) start = found;
+    }
+    const startItem = initial[start];
     const state: LightboxState = {
-        selectedHash: initial[start]?.hash ?? null,
+        selectedKey: startItem ? lightboxItemKey(startItem) : null,
         lastIndex: start,
         zoom: ZOOM_MIN,
         panX: 0,
         panY: 0,
         confirm: null,
-        confirmHash: null,
+        confirmKey: null,
         more: false,
         imageMenu: false,
         setting: false,
         railToken: 0
     };
     let lastStageClick = 0;
+    let lastPanAt = 0;
     let lastActionAt = 0;
     let closed = false;
     let unsubscribe: (() => void) | null = null;
@@ -922,6 +963,15 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
         if (openHandle === handle) openHandle = null;
         if (lightboxKeyHandler === keyHandler) lightboxKeyHandler = null;
         handle = null;
+    };
+
+    const currentResolved = () => resolveSelection(source, state);
+    const currentItem = (): LightboxItem | null => currentResolved()?.item ?? null;
+    const currentRec = (): AvatarRecord | null => currentResolved()?.rec ?? null;
+    const currentUserId = (): string | null => currentResolved()?.userId ?? null;
+    const confirmItem = (): LightboxItem | null => {
+        if (!state.confirmKey) return null;
+        return galleryItems(source).find(item => lightboxItemKey(item) === state.confirmKey) ?? null;
     };
 
     const keyHandler = (key: string): void => {
@@ -939,7 +989,7 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
             return;
         }
         if (key !== "left" && key !== "right" && key !== "arrowleft" && key !== "arrowright") return;
-        const resolved = resolveSelection(userId, state);
+        const resolved = currentResolved();
         if (!resolved) return;
         const dir = key === "left" || key === "arrowleft" ? -1 : 1;
         select(resolved.index + dir, true);
@@ -947,20 +997,20 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
 
     const refresh = (): void => {
         if (!handle) return;
-        const previousHash = state.selectedHash;
-        const resolved = resolveSelection(userId, state);
+        const previousKey = state.selectedKey;
+        const resolved = currentResolved();
         if (!resolved) {
             handle.close();
             return;
         }
-        if (previousHash && !sameHash(previousHash, resolved.rec.hash)) {
+        if (previousKey && previousKey !== lightboxItemKey(resolved.item)) {
             resetZoom();
             if (state.confirm === "delete" || state.confirm === "set") {
                 state.confirm = null;
-                state.confirmHash = null;
+                state.confirmKey = null;
             }
         }
-        handle.update({ body: buildLightboxBody(userId, state) });
+        handle.update({ body: buildLightboxBody(source, state) });
     };
 
     const resetZoom = (): void => {
@@ -984,38 +1034,28 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
     };
 
     const select = (nextIndex: number, wrap = false): void => {
-        const list = getHistory(userId);
+        const list = galleryItems(source);
         if (!list.length) return;
         const next = wrap
             ? (nextIndex + list.length) % list.length
             : clamp(nextIndex, 0, list.length - 1);
-        state.selectedHash = list[next].hash;
+        state.selectedKey = lightboxItemKey(list[next]);
         state.lastIndex = next;
         lastStageClick = 0;
         resetZoom();
         state.confirm = null;
-        state.confirmHash = null;
+        state.confirmKey = null;
         state.more = false;
         state.imageMenu = false;
         state.railToken++;
         refresh();
     };
 
-    const currentRec = (): AvatarRecord | null => {
-        const resolved = resolveSelection(userId, state);
-        return resolved?.rec ?? null;
-    };
-
-    const confirmRec = (): AvatarRecord | null => {
-        if (!state.confirmHash) return null;
-        return getHistory(userId).find(r => sameHash(r.hash, state.confirmHash!)) ?? null;
-    };
-
     handle = openModal({
-        title: `Avatar history — ${displayNameFor(userId)}`,
+        title: source.kind === "gallery" ? "Avatar gallery" : `Avatar history — ${displayNameFor(source.userId)}`,
         size: "xl",
         overlay: true,
-        body: buildLightboxBody(userId, state),
+        body: buildLightboxBody(source, state),
         footer: [],
         onAction(action: string, value?: string) {
             const current = handle;
@@ -1044,7 +1084,7 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 return;
             }
             if (action === "prev" || action === "next") {
-                const resolved = resolveSelection(userId, state);
+                const resolved = currentResolved();
                 if (!resolved) return;
                 select(resolved.index + (action === "prev" ? -1 : 1), true);
                 return;
@@ -1064,7 +1104,20 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 refresh();
                 return;
             }
+            if (action === "pan") {
+                if (state.zoom <= ZOOM_MIN + 0.001) return;
+                const parts = String(value ?? "").split(",").map(Number);
+                const dx = parts[0], dy = parts[1];
+                if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+                const limit = (state.zoom - 1) / 2;
+                state.panX = clamp(state.panX + dx, -limit, limit);
+                state.panY = clamp(state.panY + dy, -limit, limit);
+                lastPanAt = Date.now();
+                refresh();
+                return;
+            }
             if (action === "stage") {
+                if (Date.now() - lastPanAt < 350) return;
                 const now = Date.now();
                 if (now - lastStageClick <= WHEEL_DOUBLE_CLICK_MS) {
                     if (state.zoom > ZOOM_MIN) resetZoom();
@@ -1080,7 +1133,7 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 state.more = !state.more;
                 state.imageMenu = false;
                 state.confirm = null;
-                state.confirmHash = null;
+                state.confirmKey = null;
                 refresh();
                 return;
             }
@@ -1088,7 +1141,7 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 state.imageMenu = true;
                 state.more = false;
                 state.confirm = null;
-                state.confirmHash = null;
+                state.confirmKey = null;
                 refresh();
                 return;
             }
@@ -1098,9 +1151,9 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                     state.more = false;
                     refresh();
                 }
-                const rec = currentRec();
-                if (!rec) return;
-                copyText(copyUrlForRecord(userId, rec), "Avatar URL copied", "Failed to copy avatar URL");
+                const item = currentItem();
+                if (!item) return;
+                copyText(copyUrlForRecord(item.userId, item.rec), "Avatar URL copied", "Failed to copy avatar URL");
                 return;
             }
             if (action === "download") {
@@ -1109,8 +1162,8 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                     state.more = false;
                     refresh();
                 }
-                const rec = currentRec();
-                if (rec) void downloadAvatar(userId, rec);
+                const item = currentItem();
+                if (item) void downloadAvatar(item.userId, item.rec);
                 return;
             }
             if (action === "delete") {
@@ -1118,10 +1171,10 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                     state.imageMenu = false;
                     state.more = false;
                 }
-                const rec = currentRec();
-                if (!rec) return;
+                const item = currentItem();
+                if (!item) return;
                 state.confirm = "delete";
-                state.confirmHash = rec.hash;
+                state.confirmKey = lightboxItemKey(item);
                 state.more = false;
                 refresh();
                 return;
@@ -1132,7 +1185,7 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                     state.more = false;
                 }
                 state.confirm = "clear";
-                state.confirmHash = null;
+                state.confirmKey = null;
                 state.more = false;
                 refresh();
                 return;
@@ -1142,46 +1195,41 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                     state.imageMenu = false;
                     state.more = false;
                 }
-                const rec = currentRec();
-                if (!rec) return;
+                const item = currentItem();
+                if (!item) return;
                 state.confirm = "set";
-                state.confirmHash = rec.hash;
+                state.confirmKey = lightboxItemKey(item);
                 state.more = false;
                 refresh();
                 return;
             }
             if (action === "confirm-cancel") {
                 state.confirm = null;
-                state.confirmHash = null;
+                state.confirmKey = null;
                 refresh();
                 return;
             }
             if (action === "delete-confirm") {
-                const rec = confirmRec();
+                const item = confirmItem();
                 state.confirm = null;
-                state.confirmHash = null;
-                if (!rec) {
+                state.confirmKey = null;
+                if (!item) {
                     refresh();
                     return;
                 }
                 void (async () => {
                     try {
-                        if (await removeRecord(userId, rec)) {
-                            forgetAvatarEvidence(userId, rec.hash);
+                        if (await removeRecord(item.userId, item.rec)) {
+                            forgetAvatarEvidence(item.userId, item.rec.hash);
                             toast("Avatar deleted", "success");
                         }
                     } catch (e) {
                         log.warn("Deleting avatar record failed", e);
                         toast("Failed to delete avatar", "critical");
                     }
-                    const after = getHistory(userId);
-                    if (!after.length) {
+                    if (!galleryItems(source).length) {
                         current.close();
                         return;
-                    }
-                    if (!after.some(r => sameHash(r.hash, rec.hash))) {
-                        state.selectedHash = after[Math.min(state.lastIndex, after.length - 1)].hash;
-                        resetZoom();
                     }
                     refresh();
                 })();
@@ -1189,11 +1237,16 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
             }
             if (action === "clear-confirm") {
                 state.confirm = null;
-                state.confirmHash = null;
+                state.confirmKey = null;
+                const uid = currentUserId();
+                if (!uid) {
+                    refresh();
+                    return;
+                }
                 void (async () => {
                     try {
-                        await clearUserHistory(userId);
-                        forgetAvatarEvidence(userId);
+                        await clearUserHistory(uid);
+                        forgetAvatarEvidence(uid);
                         toast("History cleared", "success");
                     } catch (e) {
                         log.warn("Clearing history failed", e);
@@ -1204,15 +1257,15 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 return;
             }
             if (action === "set-confirm") {
-                const rec = confirmRec();
-                if (!rec || state.setting) return;
+                const item = confirmItem();
+                if (!item || state.setting) return;
                 state.confirm = null;
-                state.confirmHash = null;
+                state.confirmKey = null;
                 state.setting = true;
                 refresh();
                 void (async () => {
                     try {
-                        await applyAvatar(userId, rec);
+                        await applyAvatar(item.userId, item.rec);
                     } finally {
                         state.setting = false;
                         refresh();
@@ -1227,7 +1280,9 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 }
                 state.more = false;
                 refresh();
-                void rememberCurrentAvatar(userId)
+                const uid = currentUserId();
+                if (!uid) return;
+                void rememberCurrentAvatar(uid)
                     .then(saved => {
                         if (saved) toast("Avatar saved", "success");
                         else toast("No avatar to save", "critical");
@@ -1243,12 +1298,14 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                     state.imageMenu = false;
                     state.more = false;
                 }
-                const self = UserStore.getCurrentUser()?.id === userId;
-                const auto = !self && settings.store.trackFriends && isFriend(userId);
+                const uid = currentUserId();
+                if (!uid) return;
+                const self = UserStore.getCurrentUser()?.id === uid;
+                const auto = !self && settings.store.trackFriends && isFriend(uid);
                 if (self || auto) return;
-                const next = !isTracked(userId);
-                void setTracked(userId, next).catch(e => {
-                    log.warn("Failed to update tracking", userId, e);
+                const next = !isTracked(uid);
+                void setTracked(uid, next).catch(e => {
+                    log.warn("Failed to update tracking", uid, e);
                     toast("Failed to update tracking", "critical");
                 }).finally(() => refresh());
             }
@@ -1267,6 +1324,22 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
     lightboxKeyHandler = keyHandler;
     unsubscribe = subscribeHistory(refresh);
     refresh();
+}
+
+export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
+    if (!userId) return;
+    if (shouldTrack(userId)) captureUserFromStore(userId);
+    openLightbox({ kind: "user", userId }, startIndex);
+}
+
+export function openAvatarGalleryViewer(startKey?: string): void {
+    const source: LightboxSource = { kind: "gallery" };
+    const initial = galleryItems(source);
+    if (!initial.length) {
+        toast("No avatar records yet", "info");
+        return;
+    }
+    openLightbox(source, 0, startKey);
 }
 
 export function closeAvatarHistoryModal(): void {
@@ -1523,6 +1596,559 @@ export function handleTrackedOverviewAction(action: string): void {
     }
 }
 
+
+interface GalleryEntry {
+    key: string;
+    userId: string;
+    rec: AvatarRecord;
+}
+
+function galleryRecordKey(userId: string, rec: AvatarRecord): string {
+    return `${userId}:${rec.hash.toLowerCase()}`;
+}
+
+function galleryEntries(): GalleryEntry[] {
+    const entries: GalleryEntry[] = [];
+    for (const [userId, entry] of Object.entries(history)) {
+        for (const rec of entry.records) {
+            entries.push({ key: galleryRecordKey(userId, rec), userId, rec });
+        }
+    }
+    return entries.sort((a, b) => b.rec.timestamp - a.rec.timestamp);
+}
+
+function galleryStorageInfo(entries: GalleryEntry[]): {
+    used: number;
+    budgetMb: number;
+    pct: number;
+    overBudget: boolean;
+    copies: number;
+    records: number;
+    users: number;
+} {
+    const used = cachedBlobBytes();
+    const budgetBytes = cacheBudgetBytes();
+    const budgetMb = Math.round(budgetBytes / (1024 * 1024));
+    const overBudget = budgetBytes > 0 && used > budgetBytes;
+    const pct = budgetBytes > 0 ? Math.min(100, Math.max(0, (used / budgetBytes) * 100)) : 0;
+    return {
+        used,
+        budgetMb,
+        pct,
+        overBudget,
+        copies: cachedBlobCount(),
+        records: entries.length,
+        users: Object.keys(history).length
+    };
+}
+
+function galleryStorageNode(entries: GalleryEntry[]): Equicord.UiNode {
+    const info = galleryStorageInfo(entries);
+    return {
+        type: "stack",
+        width: "100%",
+        gap: 4,
+        paddingY: 8,
+        paddingX: 10,
+        radius: 8,
+        background: "#ffffff0d",
+        children: [
+            {
+                type: "row",
+                width: "100%",
+                gap: 8,
+                align: "center",
+                justify: "between",
+                children: [
+                    {
+                        type: "text",
+                        text: `Storage: ${formatMb(info.used)} MB of ${info.budgetMb} MB (${Math.round(info.pct)}%)`,
+                        size: 12,
+                        weight: 500,
+                        color: info.overBudget ? "danger" : "text"
+                    },
+                    {
+                        type: "text",
+                        text: `${info.copies} local copies · ${info.records} records`,
+                        size: 12,
+                        color: "muted"
+                    }
+                ]
+            },
+            {
+                type: "stack",
+                width: "100%",
+                height: 6,
+                radius: 3,
+                background: "#ffffff1a",
+                overflowHidden: true,
+                children: [
+                    {
+                        type: "stack",
+                        width: `${info.pct}%`,
+                        height: 6,
+                        radius: 3,
+                        background: info.overBudget ? "#f23f43" : GALLERY_BRAND,
+                        children: []
+                    }
+                ]
+            }
+        ]
+    };
+}
+
+function galleryTileNode(entry: GalleryEntry, viewable = false): Equicord.UiNode {
+    const selected = gallerySelected.has(entry.key);
+    const unavailable = isImageUnavailable(entry.userId, entry.rec);
+    const imageChild: Equicord.UiNode = unavailable
+        ? placeholderTile(entry.rec, GALLERY_TILE_SIZE, 10)
+        : {
+            type: "image",
+            src: imageSrcFor(entry.userId, entry.rec, recordCdnSize(entry.rec, THUMB_REQUEST_SIZE)),
+            width: GALLERY_TILE_SIZE,
+            height: GALLERY_TILE_SIZE,
+            flexShrink: 0,
+            size: GALLERY_TILE_SIZE,
+            radius: 10
+        };
+    const markerSize = viewable ? 20 : 18;
+    const marker: Equicord.UiNode = {
+        type: "stack",
+        absolute: true,
+        top: 3,
+        right: 3,
+        width: markerSize,
+        height: markerSize,
+        radius: markerSize / 2,
+        border: !selected,
+        borderWidth: selected ? 0 : 1,
+        borderColor: "#ffffffcc",
+        background: selected ? GALLERY_BRAND : "#00000066",
+        align: "center",
+        justify: "center",
+        ...(viewable ? {
+            action: `gallery-toggle:${entry.key}`,
+            hoverBackground: selected ? GALLERY_BRAND : "#00000099"
+        } : {}),
+        children: selected
+            ? [{ type: "icon", icon: "icons/CheckmarkLargeBold.svg", size: 12, color: "#ffffff" }]
+            : []
+    };
+    const content: Equicord.UiNode = viewable
+        ? {
+            type: "stack",
+            width: GALLERY_TILE_SLOT,
+            height: GALLERY_TILE_SLOT,
+            align: "center",
+            justify: "center",
+            action: `gallery-view:${entry.key}`,
+            children: [imageChild]
+        }
+        : imageChild;
+    return {
+        type: "stack",
+        width: GALLERY_TILE_SLOT,
+        height: GALLERY_TILE_SLOT,
+        flexShrink: 0,
+        radius: 12,
+        overflowHidden: true,
+        background: "#00000040",
+        border: selected,
+        borderWidth: selected ? 2 : 0,
+        borderColor: GALLERY_BRAND,
+        align: "center",
+        justify: "center",
+        ...(viewable ? { hover: true, hoverBackground: "#ffffff12" } : { action: `gallery-toggle:${entry.key}`, hoverBackground: "#ffffff12" }),
+        children: [content, marker]
+    };
+}
+
+function galleryGridNode(entries: GalleryEntry[], maxHeight: number, id: string, viewable = false): Equicord.UiNode {
+    return {
+        type: "scroll",
+        id,
+        maxHeight,
+        gap: 8,
+        children: [
+            {
+                type: "row",
+                width: "100%",
+                gap: 8,
+                wrap: true,
+                align: "start",
+                children: entries.map(entry => galleryTileNode(entry, viewable))
+            }
+        ]
+    };
+}
+
+function galleryHeaderNode(entries: GalleryEntry[], modal: boolean): Equicord.UiNode {
+    return {
+        type: "row",
+        width: "100%",
+        gap: 8,
+        align: "center",
+        justify: "between",
+        children: [
+            {
+                type: "row",
+                gap: 8,
+                align: "center",
+                children: [
+                    { type: "text", text: "Avatar gallery", size: modal ? 18 : 15, weight: modal ? 700 : 600 },
+                    { type: "badge", text: String(entries.length), color: "muted", bg: "#ffffff1a" }
+                ]
+            },
+            modal
+                ? {
+                    type: "button",
+                    id: "avh-gallery-close",
+                    label: "Close",
+                    variant: "secondary",
+                    action: "gallery-close"
+                }
+                : {
+                    type: "button",
+                    id: "avh-gallery-open",
+                    label: "Open gallery",
+                    variant: "secondary",
+                    action: "gallery-open"
+                }
+        ]
+    };
+}
+
+function galleryToolbarNode(entries: GalleryEntry[]): Equicord.UiNode {
+    const selectedCount = entries.filter(entry => gallerySelected.has(entry.key)).length;
+    if (galleryConfirmingDelete && selectedCount > 0) {
+        return {
+            type: "row",
+            gap: 8,
+            wrap: true,
+            align: "center",
+            children: [
+                {
+                    type: "text",
+                    text: `Delete ${selectedCount} avatar record${selectedCount === 1 ? "" : "s"} and local copies?`,
+                    size: 13,
+                    color: "muted"
+                },
+                {
+                    type: "button",
+                    id: "avh-gallery-delete-confirm",
+                    label: "Delete",
+                    variant: "danger",
+                    action: "gallery-delete-confirm"
+                },
+                {
+                    type: "button",
+                    id: "avh-gallery-delete-cancel",
+                    label: "Cancel",
+                    variant: "secondary",
+                    action: "gallery-delete-cancel"
+                }
+            ]
+        };
+    }
+    return {
+        type: "row",
+        gap: 8,
+        wrap: true,
+        align: "center",
+        children: [
+            {
+                type: "button",
+                id: "avh-gallery-select-all",
+                label: "Select all",
+                variant: "secondary",
+                action: "gallery-select-all",
+                disabled: entries.length === 0 || selectedCount === entries.length
+            },
+            {
+                type: "button",
+                id: "avh-gallery-clear",
+                label: "Clear selection",
+                variant: "secondary",
+                action: "gallery-clear",
+                disabled: selectedCount === 0
+            },
+            {
+                type: "button",
+                id: "avh-gallery-delete",
+                label: `Delete selected (${selectedCount})`,
+                variant: "danger",
+                action: "gallery-delete",
+                disabled: selectedCount === 0
+            }
+        ]
+    };
+}
+
+export function renderGallery(): Equicord.UiNode {
+    const entries = galleryEntries();
+    return {
+        type: "stack",
+        width: "100%",
+        gap: 8,
+        children: [
+            galleryHeaderNode(entries, false),
+            galleryStorageNode(entries),
+            entries.length
+                ? galleryGridNode(entries, 300, "avh-gallery-settings")
+                : { type: "text", text: "No avatar records yet.", size: 13, color: "muted" },
+            galleryToolbarNode(entries)
+        ]
+    };
+}
+
+function buildGalleryWindowBody(): Equicord.UiNode {
+    const entries = galleryEntries();
+    return {
+        type: "stack",
+        width: "100vw",
+        height: "100vh",
+        background: "#00000099",
+        align: "center",
+        justify: "center",
+        action: "gallery-backdrop",
+        hoverBackground: "#00000099",
+        children: [
+            {
+                type: "stack",
+                width: "70vw",
+                maxWidth: 960,
+                height: "82vh",
+                maxHeight: 760,
+                padding: 16,
+                gap: 10,
+                radius: 16,
+                border: true,
+                borderColor: "#ffffff1f",
+                background: "#111214fa",
+                action: "noop",
+                hoverBackground: "#111214fa",
+                children: [
+                    galleryHeaderNode(entries, true),
+                    galleryStorageNode(entries),
+                    entries.length
+                        ? galleryGridNode(entries, 520, "avh-gallery-modal")
+                        : { type: "text", text: "No avatar records yet.", size: 13, color: "muted" },
+                    galleryToolbarNode(entries)
+                ]
+            }
+        ]
+    };
+}
+
+function refreshGalleryUi(): void {
+    redrawSettings();
+    if (galleryModalHandle) {
+        try {
+            galleryModalHandle.update({ body: buildGalleryWindowBody() });
+        } catch (e) {
+            log.warn("Updating gallery window failed", e);
+        }
+    }
+}
+
+export function closeGalleryWindow(): void {
+    const handle = galleryModalHandle;
+    galleryModalHandle = null;
+    if (!handle) return;
+    try {
+        handle.close();
+    } catch (e) {
+        log.warn("Closing avatar gallery failed", e);
+    }
+}
+
+export function openAvatarGalleryWindow(): void {
+    if (galleryModalHandle) closeGalleryWindow();
+    galleryConfirmingDelete = false;
+    galleryLastActionAt = Date.now();
+    let handle: Equicord.CustomModalHandle | null = null;
+    const onClose = (): void => {
+        if (galleryModalHandle === handle) galleryModalHandle = null;
+        handle = null;
+    };
+    handle = openModal({
+        title: "Avatar gallery",
+        size: "xl",
+        overlay: true,
+        body: buildGalleryWindowBody(),
+        footer: [],
+        onAction(action) {
+            if (!handle) return;
+            if (action === "noop") {
+                galleryLastActionAt = Date.now();
+                return;
+            }
+            if (action === "gallery-backdrop") {
+                if (Date.now() - galleryLastActionAt < 350) return;
+                galleryLastActionAt = Date.now();
+                closeGalleryWindow();
+                return;
+            }
+            galleryLastActionAt = Date.now();
+            if (action === "gallery-close") {
+                closeGalleryWindow();
+                return;
+            }
+            handleGalleryAction(action);
+        },
+        onClose
+    });
+    if (!handle.native) {
+        handle = null;
+        toast("Could not open the avatar gallery window", "warning");
+        return;
+    }
+    galleryModalHandle = handle;
+}
+
+export function handleGalleryAction(action: string): void {
+    if (action === "gallery-open") {
+        openAvatarGalleryWindow();
+        return;
+    }
+    if (action.startsWith("gallery-view:")) {
+        const key = action.slice("gallery-view:".length);
+        openAvatarGalleryViewer(key);
+        return;
+    }
+    if (action.startsWith("gallery-toggle:")) {
+        const key = action.slice("gallery-toggle:".length);
+        if (gallerySelected.has(key)) gallerySelected.delete(key);
+        else gallerySelected.add(key);
+        refreshGalleryUi();
+        return;
+    }
+    if (action === "gallery-select-all") {
+        for (const entry of galleryEntries()) gallerySelected.add(entry.key);
+        refreshGalleryUi();
+        return;
+    }
+    if (action === "gallery-clear") {
+        galleryConfirmingDelete = false;
+        gallerySelected.clear();
+        refreshGalleryUi();
+        return;
+    }
+    if (action === "gallery-delete") {
+        if (!galleryEntries().some(entry => gallerySelected.has(entry.key))) return;
+        galleryConfirmingDelete = true;
+        refreshGalleryUi();
+        return;
+    }
+    if (action === "gallery-delete-cancel") {
+        galleryConfirmingDelete = false;
+        refreshGalleryUi();
+        return;
+    }
+    if (action === "gallery-delete-confirm") {
+        galleryConfirmingDelete = false;
+        const targets = galleryEntries().filter(entry => gallerySelected.has(entry.key));
+        refreshGalleryUi();
+        if (!targets.length) return;
+        void (async () => {
+            let deleted = 0;
+            let failed = 0;
+            for (const entry of targets) {
+                const rec = getHistory(entry.userId).find(r => sameHash(r.hash, entry.rec.hash));
+                if (!rec) {
+                    gallerySelected.delete(entry.key);
+                    continue;
+                }
+                try {
+                    if (await removeRecord(entry.userId, rec)) {
+                        forgetAvatarEvidence(entry.userId, rec.hash);
+                        gallerySelected.delete(entry.key);
+                        deleted++;
+                    } else {
+                        failed++;
+                    }
+                } catch (e) {
+                    failed++;
+                    log.warn("Deleting gallery record failed", entry.userId, rec.hash, e);
+                }
+            }
+            refreshGalleryUi();
+            if (deleted) toast(`Deleted ${deleted} avatar${deleted === 1 ? "" : "s"}`, "success");
+            if (failed) toast("Failed to delete some avatars", "critical");
+        })();
+    }
+}
+
+export function handleSettingsPageAction(action: string): void {
+    if (action.startsWith("gallery-")) {
+        handleGalleryAction(action);
+        return;
+    }
+    if (action === "export" || action === "import") {
+        handleTransferAction(action);
+        return;
+    }
+    handleTrackedOverviewAction(action);
+}
+
+export function renderSettingsPage(): Equicord.UiNode {
+    const entries = galleryEntries();
+    return {
+        type: "stack",
+        width: "100%",
+        gap: 16,
+        children: [
+            {
+                type: "heading",
+                title: "Avatar History",
+                description: "Browse saved avatars, storage usage, tracked users and plugin settings."
+            },
+            {
+                type: "stack",
+                width: "100%",
+                gap: 8,
+                children: [
+                    {
+                        type: "row",
+                        gap: 8,
+                        align: "center",
+                        children: [
+                            { type: "text", text: "Avatar gallery", size: 15, weight: 600 },
+                            { type: "badge", text: String(entries.length), color: "muted", bg: "#ffffff1a" }
+                        ]
+                    },
+                    galleryStorageNode(entries),
+                    entries.length
+                        ? galleryGridNode(entries, 420, "avh-gallery-page", true)
+                        : { type: "text", text: "No avatar records yet.", size: 13, color: "muted" },
+                    galleryToolbarNode(entries)
+                ]
+            },
+            { type: "divider" },
+            {
+                type: "heading",
+                title: "Tracked users",
+                description: "Users whose avatar changes are saved automatically or manually."
+            },
+            renderTrackedOverview(),
+            { type: "divider" },
+            {
+                type: "heading",
+                title: "Transfer",
+                description: "Export or import the full avatar history."
+            },
+            renderTransfer(),
+            { type: "divider" },
+            {
+                type: "heading",
+                title: "Settings",
+                description: "These settings are also available from the plugin card in Plugins."
+            },
+            { type: "plugin_settings_rows", name: "AvatarHistory" }
+        ]
+    };
+}
+
 let transferBusy: "export" | "import" | null = null;
 
 function formatMb(bytes: number): string {
@@ -1533,8 +2159,10 @@ export function renderTransfer(): Equicord.UiNode {
     const stats = historyStats();
     const copies = cachedBlobCount();
     const used = cachedBlobBytes();
-    const budgetMb = Math.round(cacheBudgetBytes() / (1024 * 1024));
-    const overBudget = budgetMb > 0 && used > budgetMb * 1024 * 1024;
+    const budgetBytes = cacheBudgetBytes();
+    const budgetMb = Math.round(budgetBytes / (1024 * 1024));
+    const overBudget = budgetBytes > 0 && used > budgetBytes;
+    const pct = budgetBytes > 0 ? Math.min(100, Math.max(0, (used / budgetBytes) * 100)) : 0;
     const objectUrls = cachedObjectPathCount();
     const objectUrlLimit = objectUrlCacheLimit();
     return {
@@ -1579,9 +2207,27 @@ export function renderTransfer(): Equicord.UiNode {
                     },
                     {
                         type: "text",
-                        text: `Local copies: ${copies} · ${formatMb(used)} MB of ${budgetMb} MB budget${overBudget ? " — over budget, new copies are skipped" : ""}`,
+                        text: `Local copies: ${copies} · ${formatMb(used)} MB of ${budgetMb} MB budget (${Math.round(pct)}%)${overBudget ? " — over budget, new copies are skipped" : ""}`,
                         size: 12,
                         color: overBudget ? "danger" : "muted"
+                    },
+                    {
+                        type: "stack",
+                        width: "100%",
+                        height: 6,
+                        radius: 3,
+                        background: "#ffffff1a",
+                        overflowHidden: true,
+                        children: [
+                            {
+                                type: "stack",
+                                width: `${pct}%`,
+                                height: 6,
+                                radius: 3,
+                                background: overBudget ? "#f23f43" : GALLERY_BRAND,
+                                children: []
+                            }
+                        ]
                     },
                     {
                         type: "text",
