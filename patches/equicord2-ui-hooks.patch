@@ -1378,7 +1378,7 @@ index 6e4ed9f..505a964 100644
          assert_eq!(input_action(a), None);
      }
 diff --git a/crates/equicord-loader/src/components/settings/tabs/plugins.rs b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
-index e4b9377..e7e1235 100644
+index e4b9377..d81ce69 100644
 --- a/crates/equicord-loader/src/components/settings/tabs/plugins.rs
 +++ b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
 @@ -1020,6 +1020,7 @@ fn component_button(token: &'static str) {
@@ -1442,7 +1442,32 @@ index e4b9377..e7e1235 100644
  #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
  fn render_extension_node_at(
      g: &Gpui,
-@@ -1315,7 +1341,7 @@ fn render_extension_node_at(
+@@ -1309,33 +1335,64 @@ fn render_extension_node_at(
+         "stack" => {
+             let gap = node["gap"].as_f64().unwrap_or(6.0) as f32;
+             let mut stack = g.stack(gap);
++            if let Some(align) = node["align"].as_str() {
++                let code = match align {
++                    "center" => CENTER,
++                    "end" => FLEX_END,
++                    "stretch" => 6,
++                    _ => START,
++                };
++                stack = g.style(stack, |style| style.put(style.layout.align_items, code));
++            }
++            if let Some(justify) = node["justify"].as_str() {
++                let code = match justify {
++                    "between" => SPACE_BETWEEN,
++                    "center" => CENTER,
++                    "end" => FLEX_END,
++                    _ => START,
++                };
++                stack = g.style(stack, |style| style.put(style.layout.justify_content, code));
++            }
++            let mut stack = crate::components::plugin_modal::style_box(g, stack, node);
+             for child in node["children"].as_array().into_iter().flatten() {
+                 stack = g.child(
+                     stack,
                      render_extension_node_at(g, next, slot, owner, id, child, depth + 1),
                  );
              }
@@ -1451,21 +1476,32 @@ index e4b9377..e7e1235 100644
          }
          "row" => {
              let gap = node["gap"].as_f64().unwrap_or(6.0) as f32;
-@@ -1329,13 +1355,24 @@ fn render_extension_node_at(
-             if wrap {
-                 container = g.style(container, |style| style.put(style.layout.flex_wrap, 1u8));
-             }
-+            if let Some(p) = node["padding"].as_f64() {
-+                container = g.style(container, |style| style.px::<4>(style.layout.padding, p as f32));
-+            }
-+            if let Some(r) = node["radius"].as_f64() {
-+                container = g.style(container, |style| style.px::<4>(style.layout.corner_radii, r as f32));
-+            }
-+            if node["active"].as_bool() == Some(true) {
-+                container = g.style(container, |style| {
-+                    style.background([0.65, 0.05, 0.65, 0.14]);
-+                });
-+            }
+             let justify = match node["justify"].as_str() {
+                 Some("between") => SPACE_BETWEEN,
++                Some("center") => CENTER,
+                 Some("end") => FLEX_END,
+                 _ => START,
+             };
++            let align = match node["align"].as_str() {
++                Some("start") => START,
++                Some("end") => FLEX_END,
++                Some("stretch") => 6,
++                _ => CENTER,
++            };
+             let wrap = node["wrap"].as_bool().unwrap_or(false);
+-            let mut container = row(g, gap, justify);
+-            if wrap {
+-                container = g.style(container, |style| style.put(style.layout.flex_wrap, 1u8));
+-            }
++            let mut container = g.style(g.flex(g.div()), |style| {
++                style.put(style.layout.align_items, align);
++                style.put(style.layout.justify_content, justify);
++                style.px::<2>(style.layout.gap, gap);
++                if wrap {
++                    style.put(style.layout.flex_wrap, 1u8);
++                }
++            });
++            let mut container = crate::components::plugin_modal::style_box(g, container, node);
              for child in node["children"].as_array().into_iter().flatten() {
                  container = g.child(
                      container,
@@ -1477,7 +1513,7 @@ index e4b9377..e7e1235 100644
          }
          "card" => {
              let gap = node["gap"].as_f64().unwrap_or(6.0) as f32;
-@@ -1348,17 +1385,29 @@ fn render_extension_node_at(
+@@ -1348,17 +1405,29 @@ fn render_extension_node_at(
                      render_extension_node_at(g, next, slot, owner, id, child, depth + 1),
                  );
              }
@@ -1511,7 +1547,7 @@ index e4b9377..e7e1235 100644
          }
          "heading" => {
              let title = node["title"].as_str().unwrap_or_default();
-@@ -1366,7 +1415,7 @@ fn render_extension_node_at(
+@@ -1366,7 +1435,7 @@ fn render_extension_node_at(
              if let Some(desc) = node["description"].as_str().filter(|s| !s.is_empty()) {
                  box_div = g.child(box_div, g.text(desc, 12.0, 0.0, MUTED));
              }
@@ -1520,16 +1556,31 @@ index e4b9377..e7e1235 100644
          }
          "text" => {
              let text = node["text"].as_str().unwrap_or_default();
-@@ -1378,7 +1427,7 @@ fn render_extension_node_at(
+@@ -1376,9 +1445,21 @@ fn render_extension_node_at(
+                 Some("muted") => MUTED,
+                 Some("danger") => RED,
                  Some("link") => LINK,
-                 _ => TEXT,
+-                _ => TEXT,
++                Some(raw) => crate::components::plugin_modal::parse_color(Some(raw), TEXT),
++                None => TEXT,
              };
 -            g.text(text, size, weight, color)
-+            extension_action(g, next, slot, owner, id, node, g.text(text, size, weight, color))
++            let label = g.text(text, size, weight, color);
++            let rendered = if node["width"].is_number()
++                || node["width"].is_string()
++                || node["flexGrow"].is_number()
++                || node["overflowHidden"].as_bool() == Some(true)
++            {
++                let boxed = crate::components::plugin_modal::style_box(g, g.div(), node);
++                g.child(boxed, label)
++            } else {
++                label
++            };
++            extension_action(g, next, slot, owner, id, node, rendered)
          }
          "notice" => {
              let text = node["text"].as_str().unwrap_or_default();
-@@ -1389,7 +1438,7 @@ fn render_extension_node_at(
+@@ -1389,7 +1470,7 @@ fn render_extension_node_at(
              };
              let icon = g.valid_icon(node).unwrap_or(icon);
              let content = g.rich_text(&[(text, None)], 12.0, color, |_| {});
@@ -1538,7 +1589,7 @@ index e4b9377..e7e1235 100644
          }
          "switch" => {
              let action = node["action"].as_str().unwrap_or("toggle");
-@@ -1441,36 +1490,102 @@ fn node_token(plugin: &str, key: &str, action: &str, node: &Value) -> Result<&'s
+@@ -1441,36 +1522,102 @@ fn node_token(plugin: &str, key: &str, action: &str, node: &Value) -> Result<&'s
      }
  }
  
@@ -1647,7 +1698,7 @@ index e4b9377..e7e1235 100644
          }
          "card" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
-@@ -1480,18 +1595,145 @@ fn render_ui_node(g: &Gpui, plugin: &'static str, key: &'static str, node: &Valu
+@@ -1480,18 +1627,145 @@ fn render_ui_node(g: &Gpui, plugin: &'static str, key: &'static str, node: &Valu
              for child in node["children"].as_array().into_iter().flatten() {
                  container = g.child(container, render_ui_node(g, plugin, key, child, depth + 1));
              }
@@ -1796,7 +1847,7 @@ index e4b9377..e7e1235 100644
          "heading" => {
              let title = node["title"].as_str().unwrap_or_default();
              let mut box_div = g.child(g.stack(4.0), g.text(title, 16.0, 500.0, TEXT));
-@@ -1508,15 +1750,19 @@ fn render_ui_node(g: &Gpui, plugin: &'static str, key: &'static str, node: &Valu
+@@ -1508,15 +1782,19 @@ fn render_ui_node(g: &Gpui, plugin: &'static str, key: &'static str, node: &Valu
                  Some("muted") => MUTED,
                  Some("danger") => RED,
                  Some("link") => LINK,
@@ -1823,7 +1874,7 @@ index e4b9377..e7e1235 100644
              } else {
                  label
              }
-@@ -1587,7 +1833,7 @@ fn render_ui_node(g: &Gpui, plugin: &'static str, key: &'static str, node: &Valu
+@@ -1587,7 +1865,7 @@ fn render_ui_node(g: &Gpui, plugin: &'static str, key: &'static str, node: &Valu
                  style.px::<4>(style.layout.corner_radii, 4.0);
                  style.flex_shrink(0.0);
                  style.border();
