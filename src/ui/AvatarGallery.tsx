@@ -12,6 +12,7 @@ import type { RenderModalProps } from "@vencord/discord-types";
 
 import { AvatarRecord, cachedBlobBytes, cachedBlobCount, history, removeRecord, subscribeBlobCache, subscribeHistory } from "../store";
 import { forgetAvatarEvidence } from "../tracking";
+import { openAvatarLightbox } from "./lightbox/Lightbox";
 import { THUMB_SIZES, useAvatarImage } from "./useAvatarImage";
 
 const cl = classNameFactory("vc-avh-");
@@ -131,9 +132,11 @@ function useGallerySelection(): Set<string> {
 
 function GalleryContent({
     modal = false,
+    viewable = false,
     onClose
 }: {
     modal?: boolean;
+    viewable?: boolean;
     onClose?(): void;
 }) {
     useSettings(SETTINGS_PATHS);
@@ -224,21 +227,34 @@ function GalleryContent({
                         {entries.map(({ key, userId, rec }) => {
                             const isSelected = selected.has(key);
                             const title = `${nameOf(userId)} — ${moment(rec.timestamp).format("D MMM YYYY H:mm")}`;
+                            const userIndex = history[userId]?.records.findIndex(r => r.hash.toLowerCase() === rec.hash.toLowerCase()) ?? 0;
                             return (
-                                <button
+                                <div
                                     key={key}
-                                    type="button"
                                     className={cl("gallery-tile", isSelected && "selected")}
-                                    title={title}
-                                    aria-label={title}
-                                    aria-pressed={isSelected}
-                                    onClick={() => toggle(key)}
                                 >
-                                    <GalleryThumb userId={userId} rec={rec} />
-                                    <span className={cl("gallery-check")} aria-hidden="true">
-                                        {isSelected ? "✓" : ""}
-                                    </span>
-                                </button>
+                                    <button
+                                        type="button"
+                                        className={cl("gallery-open")}
+                                        title={title}
+                                        aria-label={viewable ? `View ${title}` : title}
+                                        onClick={() => viewable ? openAvatarLightbox(userId, Math.max(0, userIndex)) : toggle(key)}
+                                    >
+                                        <GalleryThumb userId={userId} rec={rec} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={cl("gallery-check")}
+                                        aria-label={isSelected ? "Clear selection" : "Select avatar"}
+                                        aria-pressed={isSelected}
+                                        onClick={e => {
+                                            e.stopPropagation();
+                                            toggle(key);
+                                        }}
+                                    >
+                                        <span aria-hidden="true">{isSelected ? "✓" : ""}</span>
+                                    </button>
+                                </div>
                             );
                         })}
                     </div>
@@ -313,16 +329,16 @@ function AvatarGalleryModal({ modalProps }: { modalProps: RenderModalProps; }) {
             }}
         >
             <div className={cl("gallery-window")}>
-                <GalleryContent modal onClose={onClose} />
+                <GalleryContent modal viewable onClose={onClose} />
             </div>
         </div>
     );
 }
 
-export function AvatarGallerySection() {
+export function AvatarGallerySection({ viewable = false }: { viewable?: boolean; }) {
     return (
         <div className={cl("gallery-section")}>
-            <GalleryContent />
+            <GalleryContent viewable={viewable} />
         </div>
     );
 }

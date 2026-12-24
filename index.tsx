@@ -7,15 +7,19 @@
 import "./src/style.css";
 
 import { addProfileSection, removeProfileSection } from "@api/ProfileSections";
+import SettingsPlugin from "@plugins/_core/settings";
 import { Logger } from "@utils/Logger";
+import { removeFromArray } from "@utils/misc";
 import definePlugin from "@utils/types";
 import { User } from "@vencord/discord-types";
+import { SettingsRouter } from "@webpack/common";
 
 import { userContextPatch } from "./src/contextMenu";
 import { startAvatarHistory, stopAvatarHistory, whenStoreLoaded } from "./src/services";
 import { settings } from "./src/settings";
 import { recordUserAvatar, recordUserIfChanged } from "./src/tracking";
 import { closeAvatarGalleryModal } from "./src/ui/AvatarGallery";
+import { AvatarHistorySettingsTab } from "./src/ui/AvatarHistoryTab";
 import { closeAvatarLightbox } from "./src/ui/lightbox/Lightbox";
 import { AvatarHistoryProfileSection } from "./src/ui/ProfileSection";
 
@@ -40,7 +44,13 @@ export default definePlugin({
     authors: [{ name: "VelDanX", id: 1348551557355933759n }],
     version: "0.0.7",
     settings,
-    dependencies: ["ProfileSectionsAPI"],
+    dependencies: ["ProfileSectionsAPI", "Settings"],
+
+    toolboxActions: {
+        "Open AvatarHistory"() {
+            SettingsRouter.openUserSettings("equicord_avatar_history_panel");
+        },
+    },
 
     contextMenus: {
         "user-context": userContextPatch,
@@ -90,10 +100,17 @@ export default definePlugin({
     start() {
         startAvatarHistory();
         addProfileSection("avatarHistory", props => <AvatarHistoryProfileSection {...props} />);
+        SettingsPlugin.customEntries.push({
+            key: "equicord_avatar_history",
+            title: "AvatarHistory",
+            Component: AvatarHistorySettingsTab,
+            Icon: AvatarHistoryIcon,
+        });
         log.info("AvatarHistory started");
     },
 
     async stop() {
+        removeFromArray(SettingsPlugin.customEntries, e => e.key === "equicord_avatar_history");
         removeProfileSection("avatarHistory");
         closeAvatarGalleryModal();
         closeAvatarLightbox();
@@ -101,3 +118,11 @@ export default definePlugin({
         log.info("AvatarHistory stopped");
     },
 });
+
+function AvatarHistoryIcon(props: React.SVGProps<SVGSVGElement>) {
+    return (
+        <svg viewBox="0 0 24 24" width={24} height={24} fill="currentColor" {...props}>
+            <path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V5h14v14zM8.5 11.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm-2.5 5h12l-3.5-4.5-2.5 3-2-2.5L6 16z" />
+        </svg>
+    );
+}

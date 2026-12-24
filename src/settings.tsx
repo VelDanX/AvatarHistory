@@ -56,14 +56,17 @@ export function setTrackSelfListener(listener: ((on: boolean) => void) | null): 
 export const settings = definePluginSettings({
     trackedOverview: {
         type: OptionType.COMPONENT,
+        hidden: true,
         component: () => <TrackedUsersOverview />,
     },
     gallery: {
         type: OptionType.COMPONENT,
+        hidden: true,
         component: () => <AvatarGallerySection />,
     },
     transfer: {
         type: OptionType.COMPONENT,
+        hidden: true,
         component: () => <HistoryTransfer />,
     },
     cacheBudgetMegabytes: {

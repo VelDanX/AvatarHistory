@@ -1123,3 +1123,276 @@
 .vc-avh-gallery-window .vc-avh-gallery-content {
     max-height: calc(min(86vh, 780px) - 32px);
 }
+
+/* Gallery open button inside tiles (used when tiles can open the viewer). */
+.vc-avh-gallery-tile {
+    padding: 0;
+    cursor: default;
+}
+
+.vc-avh-gallery-open {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+}
+
+.vc-avh-gallery-tile .vc-avh-gallery-check {
+    pointer-events: auto;
+    cursor: pointer;
+    padding: 0;
+    line-height: 1;
+    font-family: inherit;
+}
+
+.vc-avh-gallery-tile .vc-avh-gallery-check:hover {
+    background: rgb(0 0 0 / 70%);
+}
+
+.vc-avh-gallery-tile.selected .vc-avh-gallery-check:hover {
+    background: var(--brand-experiment-hover, var(--brand-experiment));
+}
+
+/* Dedicated AvatarHistory settings tab. */
+.vc-avh-tab {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    margin: 0 -200px;
+    width: calc(100% + 400px);
+    padding: 2px 1px 32px;
+    color: var(--text-normal);
+}
+
+.vc-avh-tab-head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.vc-avh-tab-title {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--header-primary);
+    letter-spacing: -0.3px;
+}
+
+.vc-avh-tab-subtitle,
+.vc-avh-tab-section-subtitle {
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.vc-avh-tab-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px;
+    border: 1px solid rgb(255 255 255 / 8%);
+    border-radius: 12px;
+    background: var(--background-secondary);
+}
+
+.vc-avh-tab-section-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--header-primary);
+}
+
+.vc-avh-tab-section-subtitle {
+    margin: -4px 0 0;
+}
+
+.vc-avh-tab-section .vc-avh-gallery-scroll {
+    max-height: 420px;
+}
+
+/* Minimal square crop selector. */
+.vc-avh-crop-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100002;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    padding: 24px;
+    background: rgb(0 0 0 / 72%);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    user-select: none;
+}
+
+.vc-avh-crop-head {
+    position: absolute;
+    top: 20px;
+    left: 24px;
+    right: 24px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.vc-avh-crop-title {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--white-500, #fff);
+}
+
+.vc-avh-crop-subtitle {
+    margin-top: 3px;
+    color: rgb(255 255 255 / 62%);
+    font-size: 13px;
+}
+
+.vc-avh-crop-stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+}
+
+.vc-avh-crop-frame {
+    position: relative;
+    width: min(420px, 70vmin);
+    height: min(420px, 70vmin);
+    border-radius: 16px;
+    overflow: hidden;
+    background: #111214;
+    box-shadow: 0 24px 64px rgb(0 0 0 / 60%);
+    touch-action: none;
+}
+
+.vc-avh-crop-image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+    user-select: none;
+}
+
+.vc-avh-crop-square {
+    position: absolute;
+    box-sizing: border-box;
+    border: 2px solid #fff;
+    border-radius: 6px;
+    box-shadow: 0 0 0 9999px rgb(0 0 0 / 55%);
+    cursor: grab;
+    touch-action: none;
+}
+
+.vc-avh-crop-square:active {
+    cursor: grabbing;
+}
+
+.vc-avh-crop-grids {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+        linear-gradient(to right, transparent calc(33.333% - 0.5px), rgb(255 255 255 / 22%) calc(33.333% - 0.5px), rgb(255 255 255 / 22%) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px)),
+        linear-gradient(to right, transparent calc(66.666% - 0.5px), rgb(255 255 255 / 22%) calc(66.666% - 0.5px), rgb(255 255 255 / 22%) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px)),
+        linear-gradient(to bottom, transparent calc(33.333% - 0.5px), rgb(255 255 255 / 22%) calc(33.333% - 0.5px), rgb(255 255 255 / 22%) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px)),
+        linear-gradient(to bottom, transparent calc(66.666% - 0.5px), rgb(255 255 255 / 22%) calc(66.666% - 0.5px), rgb(255 255 255 / 22%) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px));
+}
+
+.vc-avh-crop-handle {
+    position: absolute;
+    right: -9px;
+    bottom: -9px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid #111214;
+    background: #fff;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 45%);
+    cursor: nwse-resize;
+    touch-action: none;
+}
+
+.vc-avh-crop-handle::after {
+    content: "";
+    position: absolute;
+    inset: 4px;
+    border-right: 2px solid #111214;
+    border-bottom: 2px solid #111214;
+    transform: rotate(-45deg);
+}
+
+.vc-avh-crop-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.vc-avh-crop-btn {
+    height: 36px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 9px;
+    background: rgb(255 255 255 / 12%);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.vc-avh-crop-btn:hover {
+    background: rgb(255 255 255 / 20%);
+}
+
+.vc-avh-crop-btn.primary {
+    background: var(--brand-experiment, #5865f2);
+}
+
+.vc-avh-crop-btn.primary:hover {
+    background: var(--brand-experiment-hover, #4752c4);
+}
+
+.vc-avh-crop-unavailable {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 520px;
+    padding: 12px 14px;
+    border: 1px solid rgb(255 255 255 / 14%);
+    border-radius: 12px;
+    background: rgb(17 18 20 / 96%);
+    box-shadow: 0 18px 48px rgb(0 0 0 / 45%);
+    color: #fff;
+}
+
+.vc-avh-crop-unavailable-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: rgb(88 101 242 / 22%);
+    color: #b5bfff;
+}
+
+.vc-avh-crop-unavailable-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 auto;
+    font-size: 13px;
+    color: rgb(255 255 255 / 68%);
+}
+
+.vc-avh-crop-unavailable-text strong {
+    font-size: 14px;
+    color: #fff;
+}

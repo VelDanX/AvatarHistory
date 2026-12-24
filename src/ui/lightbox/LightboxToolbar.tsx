@@ -14,8 +14,6 @@ const cl = classNameFactory("vc-avh-");
 
 export function LightboxToolbar({
     rec,
-    isSelf,
-    setting,
     onSet,
     onDownload,
     onCopy,
@@ -24,8 +22,6 @@ export function LightboxToolbar({
     onMoreContextMenu
 }: {
     rec: AvatarRecord;
-    isSelf: boolean;
-    setting: boolean;
     onSet(): void;
     onDownload(): void;
     onCopy(): void;
@@ -35,16 +31,13 @@ export function LightboxToolbar({
 }) {
     return (
         <div className={cl("lb-toolbar")}>
-            {isSelf && (
-                <IconButton
-                    tooltip="Set as avatar"
-                    className={cl("lb-btn")}
-                    disabled={setting}
-                    onClick={onSet}
-                >
-                    <PencilSparkleIcon width={24} height={24} />
-                </IconButton>
-            )}
+            <IconButton
+                tooltip="Set as avatar"
+                className={cl("lb-btn")}
+                onClick={onSet}
+            >
+                <PencilSparkleIcon width={24} height={24} />
+            </IconButton>
             <IconButton
                 tooltip="Download"
                 className={cl("lb-btn", rec.hasBlob && "has-blob")}

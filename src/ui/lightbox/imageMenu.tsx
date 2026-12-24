@@ -12,7 +12,6 @@ const cl = classNameFactory("vc-avh-");
 export function openImageContextMenu(
     e: React.MouseEvent,
     deps: {
-        isSelf: boolean;
         onSet(): void;
         onDownload(): void;
         onCopy(): void;
@@ -21,7 +20,7 @@ export function openImageContextMenu(
 ): void {
     e.preventDefault();
     e.stopPropagation();
-    const { isSelf, onSet, onDownload, onCopy, onDelete } = deps;
+    const { onSet, onDownload, onCopy, onDelete } = deps;
     ContextMenuApi.openContextMenu(e, () => (
         <Menu.Menu
             navId="vc-avh-lb-img-menu"
@@ -29,7 +28,7 @@ export function openImageContextMenu(
             onClose={ContextMenuApi.closeContextMenu}
             aria-label="Avatar options"
         >
-            {isSelf && <Menu.MenuItem id="set-avatar" label="Set as avatar" action={onSet} />}
+            <Menu.MenuItem id="set-avatar" label="Set as avatar" action={onSet} />
             <Menu.MenuItem
                 id="download"
                 label="Download"

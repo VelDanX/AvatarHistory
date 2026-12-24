@@ -30,7 +30,8 @@ import {
 } from "../../store";
 import { forgetAvatarEvidence } from "../../tracking";
 import { recordCdnSize, STAGE_SIZES, useAvatarImage } from "../useAvatarImage";
-import { applyAvatar, downloadAvatar, rememberCurrentAvatar } from "./actions";
+import { downloadAvatar, rememberCurrentAvatar } from "./actions";
+import { AvatarCropOverlay } from "./AvatarCrop";
 import { AvatarRail } from "./AvatarRail";
 import { ConfirmBar } from "./ConfirmBar";
 import { openGearMenu } from "./gearMenu";
@@ -282,8 +283,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
 
     const [deleteTarget, setDeleteTarget] = useState<AvatarRecord | null>(null);
     const [confirmClear, setConfirmClear] = useState(false);
-    const [setTarget, setSetTarget] = useState<AvatarRecord | null>(null);
-    const [setting, setSetting] = useState(false);
+    const [cropTarget, setCropTarget] = useState<AvatarRecord | null>(null);
     /** Current stage zoom, mirrored up from StageImage; 1 is the fit size. */
     const [scale, setScale] = useState(ZOOM_MIN);
     const [stageSource, setStageSource] = useState<{ hash: string; url: string; } | null>(null);
@@ -301,7 +301,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
     // The captured target below also covers a confirm click in the same frame.
     useEffect(() => {
         setDeleteTarget(null);
-        setSetTarget(null);
+        setCropTarget(null);
     }, [rec?.hash]);
 
     // Single source of truth for confirm actions, invoked ONLY from the buttons'
@@ -341,23 +341,11 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
         }
     };
 
-    const handleApplyAvatar = async (): Promise<void> => {
-        const target = setTarget;
-        if (!target || setting) return;
-        setSetting(true);
-        setSetTarget(null);
-        try {
-            await applyAvatar(userId, target);
-        } finally {
-            setSetting(false);
-        }
-    };
-
     if (!rec) return null;
 
     // While a confirm bar is open it owns the rail's slot, so the thumbnails
     // fade out instead of sitting behind it (see .vc-avh-confirming).
-    const confirming = deleteTarget != null || confirmClear || setTarget != null;
+    const confirming = deleteTarget != null || confirmClear || cropTarget != null;
 
     const date = moment(rec.timestamp);
     // Preferred CDN URL used until StageImage reports its actual source (and
@@ -377,8 +365,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
     };
 
     const imageMenuDeps = {
-        isSelf,
-        onSet: () => setSetTarget(rec),
+        onSet: () => setCropTarget(rec),
         onDownload: handleDownload,
         onCopy: handleCopy,
         onDelete: () => setDeleteTarget(rec),
@@ -464,9 +451,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
 
             <LightboxToolbar
                 rec={rec}
-                isSelf={isSelf}
-                setting={setting}
-                onSet={() => setSetTarget(rec)}
+                onSet={() => setCropTarget(rec)}
                 onDownload={handleDownload}
                 onCopy={handleCopy}
                 onDelete={() => setDeleteTarget(rec)}
@@ -492,17 +477,6 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
                 />
             )}
 
-            {setTarget && (
-                <ConfirmBar
-                    text="Set this avatar on your Discord profile?"
-                    okLabel="Set avatar"
-                    busyLabel="Setting…"
-                    busy={setting}
-                    onOk={() => void handleApplyAvatar()}
-                    onCancel={() => setSetTarget(null)}
-                />
-            )}
-
             <AvatarRail
                 userId={userId}
                 recs={recs}
@@ -513,16 +487,12 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
                 interactive={!confirming}
             />
 
-            {setting && (
-                <div className={cl("lb-progress")}>
-                    <div className={cl("lb-progress-label")}>
-                        <span className={cl("lb-progress-spinner")} />
-                        Setting avatar…
-                    </div>
-                    <div className={cl("lb-progress-bar")}>
-                        <div className={cl("lb-progress-bar-fill")} />
-                    </div>
-                </div>
+            {cropTarget && (
+                <AvatarCropOverlay
+                    userId={userId}
+                    rec={cropTarget}
+                    onClose={() => setCropTarget(null)}
+                />
             )}
         </div>
     );
