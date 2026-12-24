@@ -140,6 +140,7 @@ image nodes or sections.
   wheel/key routing, blob assets, UI node extensions and `ui.redraw()` need the
   host patch above until Equicord-2 grows those node features itself.
 - The plugin stores history metadata in the JSON DataStore and local copies under `plugins-data/avatars/`; no cloud sync.
+- Multi-account Phoenix: the loader exposes one global `currentUser` (`state.me`, overwritten by the last account's `READY`). `trackSelf`, the lightbox's "Set as avatar" and profile self-checks can therefore target a background account instead of the active window until the loader exposes active-account scoping.
 
 ## Checks
 
