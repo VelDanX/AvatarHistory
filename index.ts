@@ -4,159 +4,24 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { addContextMenuItem } from "@api/ContextMenu";
 import { addGatewayListener } from "@api/Gateway";
 import { addProfileSection, removeProfileSection } from "@api/ProfileSections";
-import { UserStore } from "@api/Stores";
 import { log } from "@utils/Logger";
-import { showToast } from "@utils/native";
 import definePlugin from "@utils/types";
 
-import { startAvatarHistory, stopAvatarHistory, whenStoreLoaded } from "./services";
-import { settings } from "./settings";
-import { isTracked, setTracked } from "./store";
+import { registerContextMenus } from "./src/contextMenu";
+import { startAvatarHistory, stopAvatarHistory } from "./src/services";
+import { settings } from "./src/settings";
+import { gateway } from "./src/sync/gateway";
 import {
-    fillHistoryGaps,
-    isFriend,
-    pullRecentFromServer,
-    rememberUserAvatar,
-    recordUserIfChanged,
-    shouldTrack,
-    syncRecentNow
-} from "./tracking";
-import type { KnownUser } from "./tracking";
-import { closeAvatarHistoryModal, closeGalleryWindow, confirmResetHistory, handleExtensionClick, handleLightboxKey, renderProfileSection } from "./ui";
+    closeAvatarHistoryModal,
+    closeGalleryWindow,
+    handleExtensionClick,
+    handleLightboxKey,
+    renderProfileSection
+} from "./src/ui";
 
 const cleanups: Array<() => void> = [];
-
-function toast(text: string, kind: "info" | "success" | "warning" | "danger" | "critical" = "info"): void {
-    try {
-        showToast?.(text, kind);
-    } catch (e) {
-        log.warn("AvatarHistory toast failed", e);
-    }
-}
-
-function recordFromMenu(userId: string, what: string): void {
-    void rememberUserAvatar(userId).catch(e => {
-        log.warn(`"${what}": failed to record ${userId}`, e);
-    });
-}
-
-function recordFromGateway(source: string, rawUser: unknown, after?: () => void): void {
-    let finished = false;
-    const finish = (): void => {
-        if (finished) return;
-        finished = true;
-        try {
-            after?.();
-        } catch (e) {
-            log.warn(`Gateway ${source}: follow-up failed`, e);
-        }
-    };
-    if (!rawUser || typeof rawUser !== "object") return finish();
-    const user = rawUser as KnownUser;
-    const userId = user.id;
-    if (typeof userId !== "string" || !userId || user.avatar === undefined) return finish();
-
-    const self = UserStore.getCurrentUser();
-    const isSelf = !!self && self.id === userId;
-    const selfOnlySource = isSelf && (source === "USER_UPDATE" || source === "READY");
-    // `gatewaySync` is the switch for the four avatar-bearing chat/presence
-    // events; self updates through USER_UPDATE/READY stay tied to trackSelf,
-    // and bulk member chunks are a passive member-data source like on web.
-    if (!settings.store.gatewaySync && source !== "GUILD_MEMBERS_CHUNK" && !selfOnlySource) return finish();
-    if (!shouldTrack(userId)) return finish();
-
-    whenStoreLoaded(() => {
-        if (!settings.store.gatewaySync && source !== "GUILD_MEMBERS_CHUNK") {
-            const freshSelf = UserStore.getCurrentUser();
-            const stillSelf = !!freshSelf && freshSelf.id === userId;
-            if (!(stillSelf && (source === "USER_UPDATE" || source === "READY"))) return finish();
-        }
-        if (!shouldTrack(userId)) return finish();
-        const pending = recordUserIfChanged(user);
-        if (pending) {
-            pending.catch(e => log.warn(`Gateway ${source}: failed to record ${userId}`, e)).finally(finish);
-        } else {
-            finish();
-        }
-    });
-}
-
-function registerContextMenus(): void {
-    cleanups.push(
-        addContextMenuItem("user-context", {
-            id: "avh-remember",
-            label: "Remember current avatar",
-            icon: "icons/Clock.svg",
-            separatorBefore: true,
-            render: context => context.userId ? {} : null,
-            onClick(event) {
-                if (event.userId) recordFromMenu(event.userId, "Remember current avatar");
-            }
-        }),
-        addContextMenuItem("user-context", {
-            id: "avh-toggle-track",
-            label: "Track avatar changes",
-            icon: "icons/UserSquare.svg",
-            render(context) {
-                const userId = context.userId;
-                if (!userId) return null;
-                const me = UserStore.getCurrentUser();
-                if (me?.id === userId) return null;
-                if (settings.store.trackFriends && isFriend(userId)) {
-                    return { label: "Tracked automatically (friend)", disabled: true };
-                }
-                return { label: isTracked(userId) ? "Stop tracking avatar changes" : "Track avatar changes" };
-            },
-            onClick(event) {
-                const userId = event.userId;
-                if (!userId) return;
-                const me = UserStore.getCurrentUser();
-                if (me?.id === userId) return;
-                if (settings.store.trackFriends && isFriend(userId)) return;
-                const next = !isTracked(userId);
-                whenStoreLoaded(() => {
-                    void setTracked(userId, next).then(() => {
-                        if (next) recordFromMenu(userId, "Track avatar changes");
-                    }).catch(e => {
-                        log.warn("Failed to update tracking", userId, e);
-                        toast("Failed to update tracking", "critical");
-                    });
-                });
-            }
-        }),
-        addContextMenuItem("user-context", {
-            id: "avh-sync-recent",
-            label: "Sync recent avatars from Discord",
-            icon: "icons/Clock.svg",
-            render(context) {
-                const me = UserStore.getCurrentUser();
-                return context.userId && me?.id === context.userId ? {} : null;
-            },
-            onClick() {
-                void syncRecentNow().catch(e => {
-                    log.warn("Sync recent avatars: failed", e);
-                    toast("Failed to sync recent avatars", "critical");
-                });
-            }
-        }),
-        addContextMenuItem("user-context", {
-            id: "avh-reset-all",
-            label: "Reset avatar history (all users)",
-            icon: "icons/Trash.svg",
-            danger: true,
-            render(context) {
-                const me = UserStore.getCurrentUser();
-                return context.userId && me?.id === context.userId ? {} : null;
-            },
-            onClick() {
-                confirmResetHistory();
-            }
-        })
-    );
-}
 
 export default definePlugin({
     name: "AvatarHistory",
@@ -167,37 +32,7 @@ export default definePlugin({
     settings,
 
     gateway: {
-        READY(data: Record<string, any>) {
-            // The plugin starts before the gateway READY on Phoenix, so the
-            // startup sweep ran without a current user or cached friends.
-            // Record self first, then run both follow-ups so the recent pull
-            // sees the live hash and can skip the archived twin.
-            recordFromGateway("READY", data?.user, () => {
-                void fillHistoryGaps().catch(e => log.warn("READY gap fill failed", e));
-                void pullRecentFromServer();
-            });
-        },
-        USER_UPDATE(data: Record<string, any>) {
-            recordFromGateway("USER_UPDATE", data?.user ?? data);
-        },
-        GUILD_MEMBER_UPDATE(data: Record<string, any>) {
-            recordFromGateway("GUILD_MEMBER_UPDATE", data?.user);
-        },
-        GUILD_MEMBERS_CHUNK(data: Record<string, any>) {
-            if (!Array.isArray(data?.members)) return;
-            for (const member of data.members) {
-                const user = member?.user;
-                if (user) recordFromGateway("GUILD_MEMBERS_CHUNK", user);
-            }
-        },
-        MESSAGE_CREATE(data: Record<string, any>) {
-            recordFromGateway("MESSAGE_CREATE", data?.author);
-        },
-        PRESENCE_UPDATE(data: Record<string, any>) {
-            // A presence user object may be `{ id }` only; without an avatar
-            // field it must not read as "default avatar".
-            if (data?.user && "avatar" in data.user) recordFromGateway("PRESENCE_UPDATE", data.user);
-        },
+        ...gateway,
         "equicord:extension-click"(payload: Equicord.UiClickEvent) {
             handleExtensionClick(payload);
         }
@@ -206,7 +41,7 @@ export default definePlugin({
     start() {
         startAvatarHistory();
         addProfileSection("avatarHistory", renderProfileSection, 10);
-        registerContextMenus();
+        registerContextMenus(cleanups);
         cleanups.push(addGatewayListener("equicord:keydown", (data: any) => {
             if (typeof data?.key === "string") handleLightboxKey(data.key);
         }));

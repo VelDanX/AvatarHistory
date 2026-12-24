@@ -10,10 +10,10 @@ import { getCachedUser } from "@api/Users";
 import { log } from "@utils/Logger";
 import { showToast } from "@utils/native";
 
-import { BackgroundSync } from "./bgSync";
-import { ensureAvatarBlob, migrateBlobAfterHashChange } from "./blobs";
-import { avatarFormatsFor, buildAvatarUrl, buildAvatarUrlFallbacks } from "./cdn";
-import { bytesEqual, fetchImageBytes, parseImageDimensions } from "./image";
+import { BackgroundSync } from "./sync/bgSync";
+import { ensureAvatarBlob, migrateBlobAfterHashChange } from "./store/blobs";
+import { avatarFormatsFor, buildAvatarUrl, buildAvatarUrlFallbacks } from "./cdnUrl";
+import { bytesEqual, fetchImageBytes, parseImageDimensions } from "./sync/image";
 import {
     AVATAR_ATTEMPT_LIMIT,
     AVATAR_ATTEMPT_TTL_MS,
@@ -38,8 +38,8 @@ import {
     setTracked,
     updateRecord
 } from "./store";
-import { buildAvatarRecord, formatFromHash, sameHash } from "./types";
-import type { AvatarFormat, AvatarRecord } from "./types";
+import { buildAvatarRecord, formatFromHash, sameHash } from "./store/types";
+import type { AvatarFormat, AvatarRecord } from "./store/types";
 
 export interface KnownUser {
     id: string;

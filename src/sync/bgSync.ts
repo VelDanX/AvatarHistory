@@ -6,7 +6,7 @@
 
 import { log } from "@utils/Logger";
 
-import { DEFAULT_STAGGER_MS } from "./config";
+import { DEFAULT_STAGGER_MS } from "../config";
 
 const QUICK_START_COUNT = 30;
 const QUICK_START_STAGGER_MS = 300;

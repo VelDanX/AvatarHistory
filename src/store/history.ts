@@ -8,7 +8,7 @@ import { get, set } from "@api/DataStore";
 import { log } from "@utils/Logger";
 
 import { removeBlobForRecord } from "./blobs";
-import { LAST_SEEN_FLUSH_INTERVAL_MS, SEEN_FLUSH_INTERVAL_MS } from "./config";
+import { LAST_SEEN_FLUSH_INTERVAL_MS, SEEN_FLUSH_INTERVAL_MS } from "../config";
 import {
     AvatarFormat,
     AvatarHistory,

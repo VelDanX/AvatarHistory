@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import type { AvatarFormat, AvatarRecord } from "./types";
+import type { AvatarFormat, AvatarRecord } from "./store/types";
 
 /** Formats to probe for a record whose preferred format is `format`, best first. */
 export function avatarFormatsFor(format: AvatarFormat): AvatarFormat[] {

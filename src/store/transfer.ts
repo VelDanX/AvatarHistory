@@ -14,8 +14,8 @@ import {
     IMPORT_MAX_RECORDS,
     IMPORT_MAX_USERS,
     IMPORT_MIN_TIMESTAMP_MS
-} from "./config";
-import { parseImageDimensions } from "./image";
+} from "../config";
+import { parseImageDimensions } from "../sync/image";
 import {
     getHistory,
     getLastSeenAt,
@@ -24,7 +24,7 @@ import {
     notifyListeners,
     persistHistory,
     updateRecord
-} from "./store";
+} from "./history";
 import { AvatarRecord, EXPORT_VERSION, formatFromHash, sameHash } from "./types";
 import type { AvatarFormat, UserHistory } from "./types";
 

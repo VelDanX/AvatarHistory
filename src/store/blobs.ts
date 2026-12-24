@@ -7,7 +7,7 @@
 import { SettingsStore } from "@api/Settings";
 import { log } from "@utils/Logger";
 
-import { avatarFormatsFor, buildAvatarUrlFallbacks } from "./cdn";
+import { avatarFormatsFor, buildAvatarUrlFallbacks } from "../cdnUrl";
 import {
     BLOB_BUDGET_BYTES,
     BLOB_FETCH_SIZES,
@@ -20,9 +20,9 @@ import {
     MIN_BLOB_CACHE_BUDGET_MB,
     MIN_BLOB_DOWNLOAD_CONCURRENCY,
     MIN_OBJECT_URL_CACHE_LIMIT
-} from "./config";
-import { bytesToBase64, fetchImageBytes, parseImageDimensions } from "./image";
-import { history, isStoreHydrated, updateRecord } from "./store";
+} from "../config";
+import { bytesToBase64, fetchImageBytes, parseImageDimensions } from "../sync/image";
+import { history, isStoreHydrated, updateRecord } from "./history";
 import type { AvatarFormat, AvatarRecord } from "./types";
 
 const OWNER = "AvatarHistory";

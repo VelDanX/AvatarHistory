@@ -57,6 +57,49 @@ Use a Phoenix build the Equicord-2 locators know: the pinned canary
 builds can fail to locate the settings tab or profile hooks and then show no
 image nodes or sections.
 
+## Layout
+
+The Equicord-2 port follows the reference plugin's module layout, adapted to the
+Phoenix host (declarative `UiNode` trees, the `equicord` bridge and the host
+patch):
+
+```
+index.ts                     # definePlugin entry: gateway, profile section, context menus
+src/
+  cdnUrl.ts                  # Discord CDN avatar URLs, format fallback order, size buckets
+  config.ts                  # limits, budgets, timeouts, intervals
+  poll.ts                    # sweep target selection and Auto poll interval math
+  services.ts                # start/stop of store loading and background machinery
+  settings.ts                # definePluginSettings + interval-setting migration
+  tracking.ts                # shouldTrack, recording, CDN probing, sweeps, recent sync
+  store/
+    index.ts                 # barrel used by the rest of the plugin
+    types.ts                 # AvatarRecord / UserHistory / sameHash / format helpers
+    history.ts               # DataStore history, tracked set, hydration and subscriptions
+    blobs.ts                 # local image copies on disk via equicord.blobs
+    transfer.ts              # JSON export/import with embedded image copies
+  sync/
+    bgSync.ts                # background re-check scheduler, stagger and 429 backoff
+    gateway.ts               # READY/USER_UPDATE/GUILD_MEMBER_*/MESSAGE_CREATE/PRESENCE_UPDATE
+    image.ts                 # fetch bytes, image dimension parsing and data URLs
+  contextMenu.ts             # user context / profile action / overflow menu rows
+  ui/
+    index.ts                 # UI barrel
+    common.ts                # shared formatting, toast/redraw, image source helpers
+    avatarPlaceholder.ts     # dated "Invalid image" placeholder tiles/stages
+    ProfileSection.ts        # profile preview section and click handling
+    TrackedUsersOverview.ts  # tracked users list component
+    HistoryTransfer.ts       # export/import component and stats
+    galleryStore.ts          # gallery entries, selection and paging state
+    AvatarGallery.ts         # selectable gallery, storage bar and gallery window
+    SettingsPage.ts          # dedicated AvatarHistory settings tab
+    lightbox/
+      Lightbox.ts            # full-window viewer, thumbnail rail, crop overlay
+      actions.ts             # download, copy URL, set-avatar helper (stubbed in UI)
+patches/
+  equicord2-ui-hooks.patch   # host-side overlay modal / UI / blob / settings-page hooks
+```
+
 ## What this port does
 
 - Tracks your own avatar, explicitly tracked users and optionally all friends.
@@ -90,6 +133,19 @@ image nodes or sections.
 - Profile section with the reference layout: "Avatar history" header, change
   count, arrow and a 4-thumbnail clickable preview that opens the gallery on
   the clicked avatar.
+- Dedicated **AvatarHistory** settings page (settings sidebar → AvatarHistory),
+  with the gallery, storage usage progress bar and copy/record counters, paged
+  browsing of all saved avatars, an "Open window" gallery, tracked-users list,
+  export/import and duplicated plugin settings. The plugin card in Plugins keeps
+  the regular settings controls.
+- Gallery tiles open the full-window viewer with a rail of saved avatars;
+  selecting a tile is done with its checkbox for deletion (records and local
+  copies are removed, and a later sighting records/re-caches the avatar again).
+  The active rail thumbnail is centred; clicking the blank stage edges navigates
+  to the previous/next record.
+- Set-avatar buttons are available for any saved avatar; they open a minimal
+  square crop selector (drag the square or its corner to choose the area).
+  Applying the crop is intentionally a temporary "unavailable" stub for now.
 - Local image copies in `~/.local/share/equicord/plugins-data/avatars/<owner>/`
   (`cacheBudgetMegabytes`, `downloadConcurrency`, `objectUrlCacheLimit` settings
   mirror the web plugin): avatars are cached when recorded or first viewed with
@@ -122,10 +178,13 @@ image nodes or sections.
 
 ## Known host limits
 
-- Equicord-2 on Linux has no authenticated `RestAPI` yet, so background API
-  re-checks, `/users/@me/avatars` sync, REST fallback for Remember current
-  avatar and Set avatar are unavailable there. CDN probing and same-image
-  comparison work on Linux x86-64 through the patch's native Rust fetch
+- This snapshot targets Equicord-2 commit `da66399` which still left
+  authenticated `RestAPI` disabled on Linux. Upstream Equicord-2 `dev`
+  (`origin/dev`, commit `fb41c81` and earlier) now has Linux `RestAPI` enabled
+  (`cfg(any(windows, target_os = "macos", target_os = "linux"))`), so rebasing
+  the host patch onto current `dev` will enable background API re-checks,
+  `/users/@me/avatars` sync and the REST paths there. CDN probing and same-image
+  comparison already work on Linux x86-64 through the patch's native Rust fetch
   tunnel; on hosts with `RestAPI` those REST paths work normally.
 - Local copies are plain files served through the artwork asset hook rather
   than DOM object URLs; the object-URL cache setting is shown for parity and

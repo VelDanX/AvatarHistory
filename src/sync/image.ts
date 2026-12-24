@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import type { AvatarFormat } from "./types";
+import type { AvatarFormat } from "../store/types";
 
 const IMAGE_FETCH_TIMEOUT_MS = 20_000;
 
