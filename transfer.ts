@@ -199,6 +199,7 @@ export async function parseImport(data: string): Promise<number> {
                         size: decoded.bytes.length
                     });
                     addedBlobs.push({ userId, rec });
+                    imported++;
                     changed = true;
                 }
             }
@@ -222,6 +223,8 @@ export async function parseImport(data: string): Promise<number> {
                         size: decoded.bytes.length
                     });
                     addedBlobs.push({ userId, rec });
+                } else {
+                    updateRecord(userId, rec, { size: decoded.bytes.length });
                 }
             }
         }

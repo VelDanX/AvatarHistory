@@ -6,15 +6,31 @@
 
 import type { AvatarFormat } from "./types";
 
-/** Fetches an https URL as bytes; null on network errors, non-2xx or empty answers. */
+const IMAGE_FETCH_TIMEOUT_MS = 20_000;
+
+/** Fetches an https URL as bytes; null on network errors, timeout, non-2xx or empty answers. */
 export async function fetchImageBytes(url: string): Promise<Uint8Array | null> {
+    const AbortCtor = (globalThis as any).AbortController;
+    const control = typeof AbortCtor === "function" ? new AbortCtor() : null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-        const res = await fetch(url, { method: "GET" });
-        if (!res.ok) return null;
+        const init: any = { method: "GET" };
+        if (control) init.signal = control.signal;
+        const request = fetch(url, init);
+        const timeout = new Promise<null>(resolve => {
+            timer = setTimeout(() => {
+                control?.abort();
+                resolve(null);
+            }, IMAGE_FETCH_TIMEOUT_MS);
+        });
+        const res = await Promise.race([request, timeout]);
+        if (!res || !res.ok) return null;
         const bytes = await res.bytes();
         return bytes && bytes.length ? bytes : null;
     } catch {
         return null;
+    } finally {
+        if (timer !== undefined) clearTimeout(timer);
     }
 }
 

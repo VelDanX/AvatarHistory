@@ -74,6 +74,7 @@ export function startAvatarHistory(): void {
     startBackgroundSync(storeReady);
 
     let loaded = false;
+    let selfRecord: Promise<void> | undefined;
     void loading.then(loadSucceeded => {
         if (!loadSucceeded || myGen !== generation) return;
         loaded = true;
@@ -83,7 +84,7 @@ export function startAvatarHistory(): void {
         const self = UserStore.getCurrentUser();
         if (!self) return;
         if (settings.store.trackSelf && self.avatar) {
-            void recordUserAvatar(self as KnownUser)
+            selfRecord = recordUserAvatar(self as KnownUser)
                 .catch(e => log.warn("Startup: failed to record own avatar", e));
         }
         void fillHistoryGaps().catch(e => log.warn("Startup gap fill failed", e));
@@ -94,7 +95,11 @@ export function startAvatarHistory(): void {
         if (usable) {
             storeLoaded = true;
             const self = UserStore.getCurrentUser();
-            if (self?.id) void pullRecentFromServer();
+            const startPull = () => {
+                if (myGen === generation) void pullRecentFromServer();
+            };
+            if (selfRecord) void selfRecord.then(startPull);
+            else startPull();
             // Self only: other users' records are still back-fill candidates,
             // and a purge would eat the ones whose CDN copy is already gone.
             if (self) {

@@ -118,7 +118,7 @@ image nodes or sections.
   avatars from Discord and Reset avatar history (all users, confirmation) for
   the current user.
 - JSON export/import in the same `version: 1` shape as the web plugin
-  (metadata only; no local image blobs in this host).
+  (local copies are embedded in `blobs` and restored on import).
 
 ## Known host limits
 
@@ -139,7 +139,7 @@ image nodes or sections.
 - The overlay modal, `vw`/`vh`/`calc`/`fitSquare` styles, scroll offsets,
   wheel/key routing, blob assets, UI node extensions and `ui.redraw()` need the
   host patch above until Equicord-2 grows those node features itself.
-- The plugin stores metadata only in the JSON DataStore; no cloud sync.
+- The plugin stores history metadata in the JSON DataStore and local copies under `plugins-data/avatars/`; no cloud sync.
 
 ## Checks
 

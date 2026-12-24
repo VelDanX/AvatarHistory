@@ -155,7 +155,8 @@ function releaseDownloadSlot(): void {
     }
 }
 
-const failedKeys = new Set<string>();
+const FAILED_RETRY_MS = 30_000;
+const failedKeys = new Map<string, number>();
 const pendingBlobs = new Map<string, Promise<boolean>>();
 const revokedFetches = new Set<string>();
 
@@ -163,8 +164,13 @@ function recordKey(userId: string, hash: string): string {
     return `${userId}:${hash.toLowerCase()}`;
 }
 
+function markFailed(key: string): void {
+    failedKeys.set(key, Date.now());
+}
+
 export function isImageUnavailable(userId: string, rec: AvatarRecord): boolean {
-    return !hasLocalBlob(userId, rec) && failedKeys.has(recordKey(userId, rec.hash));
+    const at = failedKeys.get(recordKey(userId, rec.hash));
+    return !hasLocalBlob(userId, rec) && at != null && Date.now() - at < FAILED_RETRY_MS;
 }
 
 function redrawUi(): void {
@@ -221,6 +227,7 @@ export function migrateBlobAfterHashChange(
 export function removeBlobForRecord(userId: string, rec: AvatarRecord): void {
     const host = hostBlobs();
     const pendingKey = recordKey(userId, rec.hash);
+    failedKeys.delete(pendingKey);
     if (pendingBlobs.has(pendingKey)) revokedFetches.add(pendingKey);
     if (!host) return;
     for (const format of new Set<AvatarFormat>([rec.format, "png", "gif", "webp"])) {
@@ -277,7 +284,7 @@ export function ensureAvatarBlob(userId: string, rec: AvatarRecord): Promise<boo
         }
         if (!found || revokedFetches.has(key)) {
             if (!revokedFetches.has(key)) {
-                failedKeys.add(key);
+                markFailed(key);
                 if (rec.hasBlob) updateRecord(userId, rec, { hasBlob: false });
                 redrawUi();
             }
@@ -304,12 +311,15 @@ export function ensureAvatarBlob(userId: string, rec: AvatarRecord): Promise<boo
             }
         }
         updateRecord(userId, rec, { ...patch, hasBlob: false });
-        failedKeys.add(key);
+        // CDN image exists; it simply did not fit the cache budget or could
+        // not be written. Keep falling back to the CDN URL instead of showing
+        // the "invalid image" placeholder.
+        failedKeys.delete(key);
         redrawUi();
         return false;
     })().catch(e => {
         log.warn("Avatar blob download failed", userId, rec.hash, e);
-        failedKeys.add(key);
+        markFailed(key);
         redrawUi();
         return false;
     }).finally(() => {

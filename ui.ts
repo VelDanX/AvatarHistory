@@ -284,7 +284,7 @@ async function applyAvatar(userId: string, rec: AvatarRecord): Promise<void> {
         }
         const res: any = await RestAPI.patch({ url: "/users/@me", body: { avatar: dataUrl } });
         const body = res?.body ?? res;
-        if (body && typeof body.id === "string" && typeof body.avatar === "string") {
+        if (settings.store.trackSelf && body && typeof body.id === "string" && typeof body.avatar === "string") {
             try {
                 await recordUserAvatar(body);
             } catch (e) {
@@ -312,9 +312,14 @@ async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<void> 
     const date = new Date(rec.timestamp);
     const filename = `avatar-${username}-${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}-${rec.hash}.${rec.format}`;
     try {
+        if (!hasLocalBlob(userId, rec)) await ensureAvatarBlob(userId, rec).catch(() => false);
         if (hasLocalBlob(userId, rec)) {
             const hostBlobs = (globalThis as any).equicord?.blobs;
             if (hostBlobs?.saveToDownloads?.(blobKeyFor(userId, rec.hash, rec.format), filename)) return;
+        }
+        if (isImageUnavailable(userId, rec)) {
+            copyText(copyUrlForRecord(userId, rec), "Failed to load image, copied URL instead", "Failed to download avatar");
+            return;
         }
         if (!downloadToDownloads) {
             toast("Failed to download avatar", "critical");
@@ -933,10 +938,14 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
 
     const refresh = (): void => {
         if (!handle) return;
+        const previousHash = state.selectedHash;
         const resolved = resolveSelection(userId, state);
         if (!resolved) {
             handle.close();
             return;
+        }
+        if (previousHash && !sameHash(previousHash, resolved.rec.hash)) {
+            resetZoom();
         }
         handle.update({ body: buildLightboxBody(userId, state) });
     };
@@ -969,6 +978,7 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
             : clamp(nextIndex, 0, list.length - 1);
         state.selectedHash = list[next].hash;
         state.lastIndex = next;
+        lastStageClick = 0;
         resetZoom();
         state.confirm = null;
         state.confirmHash = null;
@@ -1156,6 +1166,7 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                     }
                     if (!after.some(r => sameHash(r.hash, rec.hash))) {
                         state.selectedHash = after[Math.min(state.lastIndex, after.length - 1)].hash;
+                        resetZoom();
                     }
                     refresh();
                 })();
@@ -1588,7 +1599,7 @@ async function runImport(): Promise<void> {
         const count = await importHistoryFromFile();
         if (count === null) return;
         toast(
-            count > 0 ? `Imported ${count} new record${count === 1 ? "" : "s"}` : "No new records in file",
+            count > 0 ? `Imported ${count} record${count === 1 ? "" : "s"}` : "No new records in file",
             count > 0 ? "success" : "info"
         );
     } catch (e) {

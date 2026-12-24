@@ -428,6 +428,7 @@ async function recordAvatarHash(userId: string, hash: string, avatarId?: string)
         if (avatarId && known.avatarId !== avatarId) {
             updateRecord(userId, known, { avatarId });
         }
+        if (!known.hasBlob) void ensureAvatarBlob(userId, known);
         return false;
     }
     const probe = await probeCdnAvatar(userId, normalized, avatarFormatsFor(rec.format), avatarId);
@@ -597,12 +598,14 @@ export function pullRecentFromServer(): Promise<number> {
 }
 
 async function pullRecentFromServerNow(): Promise<number> {
+    const generation = getStoreGeneration();
     const userId = UserStore.getCurrentUser()?.id;
     if (!userId || !settings.store.trackSelf || restUnavailable) return 0;
     let data: any;
     try {
         data = await RestAPI.get({ url: "/users/@me/avatars" });
     } catch (e) {
+        if (generation !== getStoreGeneration()) return 0;
         if (isPlatformUnavailableError(e)) {
             noteRestUnavailable();
             return 0;
@@ -610,7 +613,7 @@ async function pullRecentFromServerNow(): Promise<number> {
         log.warn("Failed to pull recent avatars", e);
         return 0;
     }
-    if (!isStoreHydrated()) return 0;
+    if (generation !== getStoreGeneration() || !isStoreHydrated()) return 0;
     const recents = parseRecentList(data?.body ?? data);
     const recs = getHistory(userId);
     const live = UserStore.getCurrentUser();
@@ -620,13 +623,9 @@ async function pullRecentFromServerNow(): Promise<number> {
         const { hash, avatarId } = recents[i];
         if (i === 0 && liveHash && hash.toLowerCase() !== liveHash && recs.some(r => sameHash(r.hash, liveHash))) continue;
         if (await recordAvatarHash(userId, hash, avatarId)) added++;
-        if (!isStoreHydrated()) return added;
+        if (generation !== getStoreGeneration() || !isStoreHydrated()) return added;
     }
     return added;
-}
-
-function countUserRecords(userId: string): number {
-    return getHistory(userId).length;
 }
 
 export async function syncRecentNow(): Promise<number> {
@@ -643,7 +642,7 @@ export async function syncRecentNow(): Promise<number> {
         showToast?.("Current user is not available yet", "info");
         return 0;
     }
-    const before = countUserRecords(userId);
+    const beforeHashes = new Set(getHistory(userId).map(r => r.hash.toLowerCase()));
     const self = resolveKnownUser(userId);
     if (self?.avatar) {
         try {
@@ -657,7 +656,7 @@ export async function syncRecentNow(): Promise<number> {
         triedRest = true;
         await pullRecentFromServer();
     }
-    const added = Math.max(0, countUserRecords(userId) - before);
+    const added = getHistory(userId).filter(r => !beforeHashes.has(r.hash.toLowerCase())).length;
     const removed = await purgeInvalidRecords(userId, rec => forgetAvatarEvidence(userId, rec.hash));
     const parts = [
         added > 0 ? `${added} new avatar(s)` : "",
