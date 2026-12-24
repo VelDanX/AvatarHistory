@@ -24,6 +24,7 @@ import {
     MIN_POLL_INTERVAL_MS
 } from "./config";
 import { autoPollIntervalMs } from "./poll";
+import { AvatarGallerySection } from "./ui/AvatarGallery";
 import { HistoryTransfer } from "./ui/HistoryTransfer";
 // Intentional cycle settings <-> TrackedUsersOverview. Both sides touch the other
 // only at runtime, never at module evaluation. Same rule as store/history.ts.
@@ -56,6 +57,10 @@ export const settings = definePluginSettings({
     trackedOverview: {
         type: OptionType.COMPONENT,
         component: () => <TrackedUsersOverview />,
+    },
+    gallery: {
+        type: OptionType.COMPONENT,
+        component: () => <AvatarGallerySection />,
     },
     transfer: {
         type: OptionType.COMPONENT,

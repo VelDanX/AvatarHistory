@@ -48,7 +48,9 @@ function StorageOverview() {
     const budgetMb = Number(store.plugins.AvatarHistory.cacheBudgetMegabytes);
     const objectUrlLimit = Number(store.plugins.AvatarHistory.objectUrlCacheLimit);
     const budget = budgetMb * 1024 * 1024;
-    const overBudget = Number.isFinite(budget) && budget > 0 && used > budget;
+    const budgetValid = Number.isFinite(budget) && budget > 0;
+    const overBudget = budgetValid && used > budget;
+    const pct = budgetValid ? Math.min(100, Math.max(0, (used / budget) * 100)) : 0;
 
     return (
         <div
@@ -60,9 +62,15 @@ function StorageOverview() {
             </span>
             <span className={cl("storage-line", overBudget && "storage-over")}>
                 Local copies: <strong>{copies}</strong> · {formatMb(used)} MB
-                {Number.isFinite(budgetMb) && budgetMb > 0 ? ` of ${budgetMb} MB budget` : ""}
+                {budgetValid ? ` of ${budgetMb} MB budget (${Math.round(pct)}%)` : ""}
                 {overBudget ? " — over budget, new copies are skipped" : ""}
             </span>
+            <div className={cl("storage-bar")}>
+                <div
+                    className={cl("storage-bar-fill", overBudget && "over")}
+                    style={{ width: `${pct}%` }}
+                />
+            </div>
             <span className={cl("storage-line")}>
                 Object URLs: <strong>{objectUrls}</strong>
                 {Number.isFinite(objectUrlLimit) && objectUrlLimit > 0 ? ` of ${objectUrlLimit} cached` : ""}

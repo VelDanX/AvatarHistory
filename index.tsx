@@ -15,6 +15,7 @@ import { userContextPatch } from "./src/contextMenu";
 import { startAvatarHistory, stopAvatarHistory, whenStoreLoaded } from "./src/services";
 import { settings } from "./src/settings";
 import { recordUserAvatar, recordUserIfChanged } from "./src/tracking";
+import { closeAvatarGalleryModal } from "./src/ui/AvatarGallery";
 import { closeAvatarLightbox } from "./src/ui/lightbox/Lightbox";
 import { AvatarHistoryProfileSection } from "./src/ui/ProfileSection";
 
@@ -94,6 +95,7 @@ export default definePlugin({
 
     async stop() {
         removeProfileSection("avatarHistory");
+        closeAvatarGalleryModal();
         closeAvatarLightbox();
         await stopAvatarHistory();
         log.info("AvatarHistory stopped");
