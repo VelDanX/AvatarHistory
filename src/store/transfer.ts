@@ -188,7 +188,10 @@ export async function parseImport(data: string): Promise<number> {
                 if (!snapshots.has(userId)) snapshots.set(userId, history[userId]);
                 const beforeKeys = importedBlobKeys.length;
                 await importBlob(userId, rec, false);
-                if (importedBlobKeys.length > beforeKeys) changed = true;
+                if (importedBlobKeys.length > beforeKeys) {
+                    imported++;
+                    changed = true;
+                }
             }
             if (!fresh.length) continue;
             if (!snapshots.has(userId)) snapshots.set(userId, history[userId]);

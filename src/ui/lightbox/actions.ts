@@ -106,7 +106,7 @@ export async function importHistoryFile(file: File): Promise<void> {
     try {
         const imported = await parseImport(await file.text());
         showToast({
-            text: imported ? `Imported ${imported} new record${imported === 1 ? "" : "s"}` : "No new records in file",
+            text: imported ? `Imported ${imported} record${imported === 1 ? "" : "s"}` : "No new records in file",
             variant: imported ? "success" : "default"
         });
     } catch (err) {

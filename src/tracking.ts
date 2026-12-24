@@ -17,7 +17,6 @@ import {
     fetchAvatarBlob,
     getHistory,
     migrateBlobHash,
-    readAvatarBlobBytes,
     getStoreGeneration,
     getTrackedUsers,
     isTracked,
@@ -197,13 +196,15 @@ export async function recordUserAvatar(user: User): Promise<void> {
             );
             if (generation !== getStoreGeneration()) return;
             if (newBytes) {
-                const oldBytes = await readAvatarBlobBytes(user.id, newest)
-                    ?? await fetchAvatarBytesForCompare(
-                        user.id,
-                        newest.hash,
-                        newest.format,
-                        newest.avatarId
-                    );
+                // Compare the same CDN variant on both sides: a stored local
+                // copy may be 1024/512px and must not be compared byte-wise
+                // with the 256px CDN variant of the new hash.
+                const oldBytes = await fetchAvatarBytesForCompare(
+                    user.id,
+                    newest.hash,
+                    newest.format,
+                    newest.avatarId
+                );
                 if (generation !== getStoreGeneration()) return;
                 if (oldBytes && bytesEqual(oldBytes, newBytes)) {
                     const hadBlob = newest.hasBlob;

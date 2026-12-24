@@ -35,6 +35,8 @@ let storeWasReady = false;
 const seen = new Set<string>();
 /** Last live hash observed per user, so A → B → A is noticed again. */
 const liveSeen = new Map<string, string>();
+/** In-flight live observations: concurrent renders of the same unseen hash. */
+const pendingLive = new Set<string>();
 let lastResourceIndex = 0;
 
 // Remembers the last src/srcset signature per <img> so the sweep can skip images
@@ -126,11 +128,25 @@ export async function recordHash(userId: string, hash: string, avatarId?: string
             }
             return;
         }
+        const pendingKey = avatarId ? null : `${userId}:${rec.hash}`;
+        if (pendingKey) {
+            if (liveSeen.get(userId) === rec.hash || pendingLive.has(pendingKey)) return;
+            pendingLive.add(pendingKey);
+        }
+        const clearPending = () => {
+            if (pendingKey) pendingLive.delete(pendingKey);
+        };
         const formats = avatarFormatsFor(rec.format);
         const exists = await checkCdnFormat(userId, rec.hash, formats, avatarId);
         if (generation !== getStoreGeneration() || !enabled()) {
             // Nothing was recorded: let a later lifecycle retry this avatar.
             releaseEvidence();
+            clearPending();
+            return;
+        }
+        if (getHistory(userId).some(r => sameHash(r.hash, rec.hash))) {
+            // A concurrent observation won the race while we were probing.
+            clearPending();
             return;
         }
         if (exists === false) {
@@ -139,12 +155,14 @@ export async function recordHash(userId: string, hash: string, avatarId?: string
             // entry behind, and letting the sweep retry a confirmed-missing hash
             // would re-probe it once every RESOURCE_SWEEP_INTERVAL_MS forever.
             if (!avatarId) liveSeen.set(userId, rec.hash);
+            clearPending();
             return;
         }
         if (typeof exists === "string") rec.format = exists;
         // exists === null: record optimistically, purge cleans up if it really
         // does not exist.
         await recordAvatarSeen(userId, rec);
+        clearPending();
         if (generation !== getStoreGeneration() || !enabled()) return;
         if (!avatarId) liveSeen.set(userId, rec.hash);
         // Keep a local copy right away: a record without a blob is only a CDN link,
@@ -156,6 +174,7 @@ export async function recordHash(userId: string, hash: string, avatarId?: string
     } catch (e) {
         // A failed write/probe did not establish evidence; allow a retry.
         releaseEvidence();
+        if (!avatarId) pendingLive.delete(`${userId}:${rec.hash}`);
         throw e;
     }
 }
@@ -303,6 +322,7 @@ export function stopRecentSync(): void {
     storeWasReady = false;
     seen.clear();
     liveSeen.clear();
+    pendingLive.clear();
     pendingNodes.clear();
     // Do not replay the whole resource buffer on the next start: it contains
     // requests made by this plugin (and by Discord) before the restart, some

@@ -113,6 +113,7 @@ export function startAvatarHistory(): void {
     startGatewayTracking(storeReady);
 
     let loaded = false;
+    let selfRecord: Promise<void> | undefined;
     void loading.then(loadSucceeded => {
         // A stop() (or a fast stop→start) supersedes this bootstrap before the
         // read finishes: skip recording self and back-filling gaps into a store
@@ -125,7 +126,7 @@ export function startAvatarHistory(): void {
                 // recordUserAvatar can reject (the store write inside it) and
                 // nothing else awaits it, so the chain ends in a catch — otherwise
                 // a failed startup record would surface as an unhandled rejection.
-                void recordUserAvatar(self)
+                selfRecord = recordUserAvatar(self)
                     .catch(e => log.warn("Startup: failed to record own avatar", e));
             }
         }
@@ -139,7 +140,13 @@ export function startAvatarHistory(): void {
         if (usable) {
             storeLoaded = true;
             const self = UserStore.getCurrentUser();
-            void pullRecentFromServer();
+            // Wait for the startup self record before pulling /users/@me/avatars:
+            // otherwise the newest archive entry can be recorded as a twin duplicate.
+            const startPull = () => {
+                if (myGen === generation) void pullRecentFromServer();
+            };
+            if (selfRecord) void selfRecord.then(startPull);
+            else startPull();
             // Self only: other users' records are still back-fill candidates,
             // and purgeInvalidRecords would eat the ones whose CDN copy is
             // already gone.

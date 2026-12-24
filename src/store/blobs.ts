@@ -196,20 +196,29 @@ export function cancelBlobFetches(userId: string, recs: AvatarRecord[]): void {
 /** Moves a cached copy when a same-image hash replacement rewrites a record's
  *  hash; the blob key includes the hash, so leaving the old key behind would
  *  orphan the copy and make the new record re-download or lose it. */
-export async function migrateBlobHash(userId: string, oldHash: string, newHash: string): Promise<boolean> {
+export function migrateBlobHash(userId: string, oldHash: string, newHash: string): Promise<boolean> {
     const oldKey = blobKeyFor(userId, oldHash);
     const newKey = blobKeyFor(userId, newHash);
-    if (oldKey === newKey) return true;
-    try {
-        const blob = await get<Blob>(oldKey);
-        if (!blob) return false;
-        await set(newKey, blob);
-        await del(oldKey).catch(e => log.debug("Removing old avatar blob key failed", userId, oldHash, e));
-        return true;
-    } catch (e) {
-        log.debug("Migrating avatar blob key failed", userId, oldHash, e);
-        return false;
-    }
+    if (oldKey === newKey) return Promise.resolve(true);
+    const write = blobWriteChain.then(async () => {
+        if (revokedBlobFetches.has(newKey)) return false;
+        try {
+            const blob = await get<Blob>(oldKey);
+            if (!blob) return false;
+            await set(newKey, blob);
+            if (revokedBlobFetches.has(newKey)) {
+                await del(newKey).catch(e => log.debug("Removing migrated avatar blob failed", userId, newHash, e));
+                return false;
+            }
+            await del(oldKey).catch(e => log.debug("Removing old avatar blob key failed", userId, oldHash, e));
+            return true;
+        } catch (e) {
+            log.debug("Migrating avatar blob key failed", userId, oldHash, e);
+            return false;
+        }
+    });
+    blobWriteChain = write.then(() => { });
+    return write;
 }
 
 /** Reads the local copy as bytes for same-image comparison without a network
