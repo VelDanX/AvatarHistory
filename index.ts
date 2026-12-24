@@ -43,11 +43,21 @@ function recordFromMenu(userId: string, what: string): void {
     });
 }
 
-function recordFromGateway(source: string, rawUser: unknown): void {
-    if (!rawUser || typeof rawUser !== "object") return;
+function recordFromGateway(source: string, rawUser: unknown, after?: () => void): void {
+    let finished = false;
+    const finish = (): void => {
+        if (finished) return;
+        finished = true;
+        try {
+            after?.();
+        } catch (e) {
+            log.warn(`Gateway ${source}: follow-up failed`, e);
+        }
+    };
+    if (!rawUser || typeof rawUser !== "object") return finish();
     const user = rawUser as KnownUser;
     const userId = user.id;
-    if (typeof userId !== "string" || !userId || user.avatar === undefined) return;
+    if (typeof userId !== "string" || !userId || user.avatar === undefined) return finish();
 
     const self = UserStore.getCurrentUser();
     const isSelf = !!self && self.id === userId;
@@ -55,17 +65,22 @@ function recordFromGateway(source: string, rawUser: unknown): void {
     // `gatewaySync` is the switch for the four avatar-bearing chat/presence
     // events; self updates through USER_UPDATE/READY stay tied to trackSelf,
     // and bulk member chunks are a passive member-data source like on web.
-    if (!settings.store.gatewaySync && source !== "GUILD_MEMBERS_CHUNK" && !selfOnlySource) return;
-    if (!shouldTrack(userId)) return;
+    if (!settings.store.gatewaySync && source !== "GUILD_MEMBERS_CHUNK" && !selfOnlySource) return finish();
+    if (!shouldTrack(userId)) return finish();
 
     whenStoreLoaded(() => {
         if (!settings.store.gatewaySync && source !== "GUILD_MEMBERS_CHUNK") {
             const freshSelf = UserStore.getCurrentUser();
             const stillSelf = !!freshSelf && freshSelf.id === userId;
-            if (!(stillSelf && (source === "USER_UPDATE" || source === "READY"))) return;
+            if (!(stillSelf && (source === "USER_UPDATE" || source === "READY"))) return finish();
         }
-        if (!shouldTrack(userId)) return;
-        recordUserIfChanged(user)?.catch(e => log.warn(`Gateway ${source}: failed to record ${userId}`, e));
+        if (!shouldTrack(userId)) return finish();
+        const pending = recordUserIfChanged(user);
+        if (pending) {
+            pending.catch(e => log.warn(`Gateway ${source}: failed to record ${userId}`, e)).finally(finish);
+        } else {
+            finish();
+        }
     });
 }
 
@@ -153,11 +168,11 @@ export default definePlugin({
 
     gateway: {
         READY(data: Record<string, any>) {
-            recordFromGateway("READY", data?.user);
             // The plugin starts before the gateway READY on Phoenix, so the
             // startup sweep ran without a current user or cached friends.
-            // Retry both once the client actually has its user state.
-            whenStoreLoaded(() => {
+            // Record self first, then run both follow-ups so the recent pull
+            // sees the live hash and can skip the archived twin.
+            recordFromGateway("READY", data?.user, () => {
                 void fillHistoryGaps().catch(e => log.warn("READY gap fill failed", e));
                 void pullRecentFromServer();
             });

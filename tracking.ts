@@ -679,13 +679,11 @@ export async function resetAndResync(): Promise<void> {
     userRetryAfter.clear();
     userFailureCount.clear();
     storeCaptureAt.clear();
+    recentPull = null;
+    gapFillInFlight = null;
     showToast?.("AvatarHistory: history cleared", "success");
     if (!settings.store.trackSelf) return;
-    let restored = 0;
-    if (!restUnavailable) {
-        restored = await pullRecentFromServer();
-        if (generation !== getStoreGeneration()) return;
-    }
+    // Record the live avatar first so the archived pull can skip its twin.
     const selfId = UserStore.getCurrentUser()?.id;
     const self = resolveKnownUser(selfId ?? "");
     if (self?.avatar) {
@@ -694,6 +692,11 @@ export async function resetAndResync(): Promise<void> {
         } catch (e) {
             log.warn("Post-reset: failed to record own avatar", e);
         }
+    }
+    let restored = 0;
+    if (!restUnavailable) {
+        restored = await pullRecentFromServer();
+        if (generation !== getStoreGeneration()) return;
     }
     if (selfId) {
         void purgeInvalidRecords(selfId, rec => forgetAvatarEvidence(selfId, rec.hash))
