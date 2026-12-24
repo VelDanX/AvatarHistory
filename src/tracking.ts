@@ -335,6 +335,14 @@ export async function resetAndResync(): Promise<void> {
     if (settings.store.trackSelf && self) {
         // resetAllHistory also cleared the tracked set — no need to re-add self
         // there: shouldTrack() decides self from trackSelf alone.
+        if (self.avatar) {
+            try {
+                await recordUserAvatar(self);
+            } catch (e) {
+                log.warn("Post-reset: failed to record own avatar", e);
+            }
+            if (generation !== getStoreGeneration()) return;
+        }
         const added = await pullRecentFromServer();
         if (generation !== getStoreGeneration()) return;
         void purgeInvalidRecords(self.id, undefined, rec => {
