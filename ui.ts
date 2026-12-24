@@ -61,7 +61,11 @@ const COPY_SIZE = 1024;
 const THUMB_REQUEST_SIZE = 128;
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 4;
-const ZOOM_STEP_FACTOR = 0.00055;
+// GPUI reports roughly 3 scroll units per wheel notch (opposite sign to the
+// browser WheelEvent). The reference web lightbox uses exp(-deltaY * 0.0015)
+// with ~120 px per notch: exp(0.18) ≈ 1.2x, so mirror that here as
+// exp(+deltaY * 0.06).
+const ZOOM_STEP_FACTOR = 0.06;
 const WHEEL_DOUBLE_CLICK_MS = 320;
 
 let openHandle: Equicord.CustomModalHandle | null = null;
@@ -600,7 +604,7 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
                     type: "button",
                     id: "avh-prev",
                     label: "",
-                    icon: "icons/ChevronSmallLeft.svg",
+                    icon: "icons/ArrowSmallLeft.svg",
                     tooltip: "Previous (←)",
                     color: "#ffffffcc",
                     hoverColor: "#ffffff",
@@ -638,7 +642,7 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
                     type: "button",
                     id: "avh-next",
                     label: "",
-                    icon: "icons/ChevronSmallRight.svg",
+                    icon: "icons/ArrowSmallRight.svg",
                     tooltip: "Next (→)",
                     color: "#ffffffcc",
                     hoverColor: "#ffffff",
@@ -753,6 +757,9 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
                 : {
                     type: "image",
                     src: imageSrcFor(userId, record, recordCdnSize(record, THUMB_REQUEST_SIZE)),
+                    width: RAIL_THUMB_SIZE,
+                    height: RAIL_THUMB_SIZE,
+                    flexShrink: 0,
                     size: RAIL_THUMB_SIZE,
                     radius: 12
                 };
@@ -760,6 +767,7 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
                 type: "stack",
                 width: RAIL_SLOT_SIZE,
                 height: RAIL_SLOT_SIZE,
+                flexShrink: 0,
                 radius: 12,
                 overflowHidden: true,
                 background: "#00000040",
@@ -788,6 +796,7 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
             type: "stack",
             width: "calc(50vw - 42px)",
             height: 1,
+            flexShrink: 0,
             children: []
         };
         const railChildren: Equicord.UiNode[] = [
@@ -867,7 +876,7 @@ function buildLightboxBody(userId: string, state: LightboxState): Equicord.UiNod
         type: "stack",
         width: "100vw",
         height: "100vh",
-        background: "#00000000",
+        background: "#00000099",
         gap: 0,
         stage,
         children
@@ -946,6 +955,10 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
         }
         if (previousHash && !sameHash(previousHash, resolved.rec.hash)) {
             resetZoom();
+            if (state.confirm === "delete" || state.confirm === "set") {
+                state.confirm = null;
+                state.confirmHash = null;
+            }
         }
         handle.update({ body: buildLightboxBody(userId, state) });
     };
@@ -1015,7 +1028,7 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 // GPUI sends the same mouse-up to overlapping hitboxes, so a
                 // click on a rail thumb/menu row also reaches the full-screen
                 // backdrop right after the real action. Ignore that echo.
-                if (Date.now() - lastActionAt < 80) return;
+                if (Date.now() - lastActionAt < 350) return;
                 if (state.more || state.imageMenu) {
                     state.more = false;
                     state.imageMenu = false;
@@ -1046,7 +1059,7 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 const parts = String(value ?? "").split(",").map(Number);
                 const [, deltaY, anchorX, anchorY] = parts;
                 if (!Number.isFinite(deltaY)) return;
-                const factor = Math.exp(-deltaY * ZOOM_STEP_FACTOR);
+                const factor = Math.exp(deltaY * ZOOM_STEP_FACTOR);
                 applyZoom(state.zoom * factor, Number.isFinite(anchorX) ? anchorX : 0, Number.isFinite(anchorY) ? anchorY : 0);
                 refresh();
                 return;
@@ -1080,8 +1093,9 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 return;
             }
             if (action === "copy") {
-                if (state.imageMenu) {
+                if (state.imageMenu || state.more) {
                     state.imageMenu = false;
+                    state.more = false;
                     refresh();
                 }
                 const rec = currentRec();
@@ -1090,8 +1104,9 @@ export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
                 return;
             }
             if (action === "download") {
-                if (state.imageMenu) {
+                if (state.imageMenu || state.more) {
                     state.imageMenu = false;
+                    state.more = false;
                     refresh();
                 }
                 const rec = currentRec();
@@ -1280,6 +1295,7 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
         type: "stack",
         width: PREVIEW_THUMB_SIZE,
         height: PREVIEW_THUMB_SIZE,
+        flexShrink: 0,
         radius: 12,
         overflowHidden: true,
         background: "#00000040",
@@ -1290,6 +1306,9 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
                 : {
                     type: "image",
                     src: imageSrcFor(userId, rec, recordCdnSize(rec, THUMB_REQUEST_SIZE)),
+                    width: PREVIEW_THUMB_SIZE,
+                    height: PREVIEW_THUMB_SIZE,
+                    flexShrink: 0,
                     size: PREVIEW_THUMB_SIZE,
                     radius: 12
                 }
@@ -1310,7 +1329,7 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
                 children: [
                     { type: "text", text: "AVATAR HISTORY", size: 14, weight: 700, color: "muted" },
                     { type: "text", text: `${count} ${count === 1 ? "change" : "changes"}`, size: 12, color: "muted" },
-                    { type: "icon", icon: "icons/ChevronSmallRight.svg", size: 14, color: "muted" }
+                    { type: "icon", icon: "icons/ArrowSmallRight.svg", size: 14, color: "muted" }
                 ]
             },
             { type: "row", width: "100%", gap: 8, wrap: true, children: thumbs }
