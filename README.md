@@ -93,7 +93,7 @@ src/
     SettingsPage.ts          # dedicated AvatarHistory settings tab
     lightbox/
       Lightbox.ts            # full-window viewer, thumbnail rail, crop overlay
-      actions.ts             # download, copy URL, set-avatar helper (stubbed in UI)
+      actions.ts             # download, copy URL, crop-and-set avatar helper
 patches/
   equicord2-ui-hooks.patch   # host-side overlay modal / UI / blob / settings-page hooks
 ```
@@ -122,9 +122,8 @@ patches/
   on startup for own history, recent sync and reset; inconclusive or network
   errors never delete anything).
 - Polls tracked users through `RestAPI` and syncs your archived avatars from
-  `/users/@me/avatars` when the host exposes REST. Equicord-2 on Linux has no
-  authenticated `RestAPI` yet, so those paths stop after one clear log line;
-  gateway capture, profile capture and CDN probing keep working.
+  `/users/@me/avatars` when the host exposes REST. Gateway capture, profile
+  capture and CDN probing keep working independently of REST.
 - Re-runs the startup gap fill and recent-avatar pull when gateway `READY`
   arrives, because the plugin starts before Phoenix has its current user or
   cached friends.
