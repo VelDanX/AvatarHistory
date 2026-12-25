@@ -27,6 +27,21 @@ import { recordCdnSize } from "../useAvatarImage";
 
 const log = new Logger("AvatarHistory");
 
+/** Anchor download with a delayed URL revoke so Electron has time to start the write. */
+function saveBlobFile(file: File): void {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file.name;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+        a.remove();
+        URL.revokeObjectURL(url);
+    }, 30_000);
+}
+
 export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<void> {
     try {
         const blob = await fetchAvatarBlob(userId, rec);
@@ -44,11 +59,12 @@ export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise
             await copyWithToast(url, "Failed to load image, copied URL instead");
             return;
         }
-        saveFile(new File(
+        saveBlobFile(new File(
             [blob],
             `avatar-${UserStore.getUser(userId)?.username ?? userId}-${moment(rec.timestamp).format("YYYY-MM-DD")}-${rec.hash}.${format}`,
             { type: `image/${format}` }
         ));
+        showToast({ text: "Avatar downloaded", variant: "success" });
     } catch (e) {
         log.warn("Failed to download avatar", userId, rec.hash, e);
         showToast({ text: "Failed to download avatar", variant: "critical" });
