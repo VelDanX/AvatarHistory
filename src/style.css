@@ -147,25 +147,12 @@
     flex: 0 0 auto;
     padding: 1px 7px;
     border-radius: 999px;
+    background: var(--background-modifier-active);
+    color: var(--text-muted);
     font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.03em;
-}
-
-.vc-avh-tracked-overview-source-you {
-    background: rgb(88 101 242 / 20%);
-    color: #a5b0ff;
-}
-
-.vc-avh-tracked-overview-source-friend {
-    background: rgb(59 165 92 / 18%);
-    color: #65bd82;
-}
-
-.vc-avh-tracked-overview-source-manual {
-    background: rgb(250 166 26 / 16%);
-    color: #faa61a;
 }
 
 .vc-avh-transfer {
