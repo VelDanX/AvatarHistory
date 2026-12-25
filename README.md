@@ -1,12 +1,12 @@
 # AvatarHistory
 
-Vencord / Equicord userplugin that passively records avatar changes and lets you browse the history right from the user profile.
+Equicord userplugin that passively records avatar changes and lets you browse the history right from the user profile.
 
 > **Client-side only.** Everything runs inside your running Discord client — there is no server component, no bot and no external service. While the client is closed or offline, the plugin does not run at all: no events, no sweeps, nothing recorded.
 >
 > What that costs you: after time away, **your own** history is restored in full (Discord keeps your old avatars server-side), and for **other users** only the avatar that is current *now* is discovered — intermediate changes are gone for good, because Discord exposes no avatar history for anyone but yourself. On the next launch the background sweep starts with whoever has gone longest unconfirmed, so the users most likely to have changed are checked first.
 
-[![Vencord](https://img.shields.io/badge/Vencord-userplugin-5865F2?logo=vencord&logoColor=white)](https://docs.vencord.dev/plugins) [![Equicord](https://img.shields.io/badge/Equicord-userplugin-768AD4)](https://docs.equicord.org/plugins) [![TypeScript](https://img.shields.io/badge/TypeScript-6.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?logo=gnu&logoColor=white)](LICENSE) [![Version](https://img.shields.io/github/tag/VelDanX/AvatarHistory?label=version)](https://github.com/VelDanX/AvatarHistory/releases/tag/0.0.5) [![GitHub](https://img.shields.io/badge/repo-GitHub-181717?logo=github&logoColor=white)](https://github.com/VelDanX/AvatarHistory) [![Codeberg](https://img.shields.io/badge/mirror-Codeberg-2185D0?logo=codeberg&logoColor=white)](https://codeberg.org/VelDanX/AvatarHistory)
+[![Equicord](https://img.shields.io/badge/Equicord-userplugin-768AD4)](https://docs.equicord.org/plugins) [![TypeScript](https://img.shields.io/badge/TypeScript-6.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?logo=gnu&logoColor=white)](LICENSE) [![Version](https://img.shields.io/github/tag/VelDanX/AvatarHistory?label=version)](https://github.com/VelDanX/AvatarHistory/releases/tag/0.0.5) [![GitHub](https://img.shields.io/badge/repo-GitHub-181717?logo=github&logoColor=white)](https://github.com/VelDanX/AvatarHistory) [![Codeberg](https://img.shields.io/badge/mirror-Codeberg-2185D0?logo=codeberg&logoColor=white)](https://codeberg.org/VelDanX/AvatarHistory)
 
 **English** · [Русский](#русский)
 
@@ -79,11 +79,10 @@ The settings screen — toggles for tracking, a live overview of tracked users (
 
 ## Installation
 
-Vencord is temporarily not supported. The plugin also goes into `src/userplugins/`.
+The plugin goes into `src/userplugins/`.
 
 > **Warning:** requires the developer build — production builds ship without userplugins.
 >
-> - Vencord (developer build): <https://docs.vencord.dev/installing/>
 > - Equicord (developer build): <https://docs.equicord.org/plugins>
 
 ### Option 1: Clone
@@ -98,8 +97,7 @@ or via Codeberg:
 git clone https://codeberg.org/VelDanX/AvatarHistory src/userplugins/avatarHistory
 ```
 
-Then follow the [official Vencord custom plugins guide](https://docs.vencord.dev/plugins/developers/)
-(`pnpm install && pnpm build`). The plugin is auto-discovered, no extra config needed.
+Then rebuild Equicord (`pnpm install && pnpm build`). The plugin is auto-discovered, no extra config needed.
 
 ### Option 2: Manual download
 
@@ -114,7 +112,7 @@ Then follow the [official Vencord custom plugins guide](https://docs.vencord.dev
 
 ## Data storage
 
-All data stays local (IndexedDB via Vencord's DataStore). Nothing is synced to the cloud.
+All data stays local (IndexedDB via Equicord's DataStore). Nothing is synced to the cloud.
 
 | Key | Content |
 | --- | ------- |
@@ -191,7 +189,7 @@ refactor cannot break the rest of the plugin.
 ## Русский
 
 <a name="русский"></a>
-Плагин для Vencord / Equicord: пассивно записывает смены аватаров и показывает историю прямо в профиле пользователя.
+Плагин для Equicord: пассивно записывает смены аватаров и показывает историю прямо в профиле пользователя.
 
 > **Только на стороне клиента.** Всё работает внутри запущенного клиента Discord — серверной части, бота и внешних сервисов нет. Пока клиент закрыт или не в сети, плагин не работает вообще: ни событий, ни фоновых проверок, ничего не записывается.
 >
@@ -266,11 +264,10 @@ refactor cannot break the rest of the plugin.
 
 ## Установка
 
-Vencord временно не поддерживается. Плагин кладётся в `src/userplugins/`.
+Плагин кладётся в `src/userplugins/`.
 
 > **Внимание:** нужна developer-сборка — в production-сборках плагинов нет.
 >
-> - Vencord (developer-сборка): <https://docs.vencord.dev/installing/>
 > - Equicord (developer-сборка): <https://docs.equicord.org/plugins>
 
 ### Вариант 1: Клонирование
@@ -285,8 +282,7 @@ git clone https://github.com/VelDanX/AvatarHistory src/userplugins/avatarHistory
 git clone https://codeberg.org/VelDanX/AvatarHistory src/userplugins/avatarHistory
 ```
 
-Затем следуйте [официальному гайду по плагинам Vencord](https://docs.vencord.dev/plugins/developers/)
-(`pnpm install && pnpm build`). Плагин подхватывается автоматически.
+Затем пересоберите Equicord (`pnpm install && pnpm build`). Плагин подхватывается автоматически.
 
 ### Вариант 2: Скачать вручную
 
@@ -301,7 +297,7 @@ git clone https://codeberg.org/VelDanX/AvatarHistory src/userplugins/avatarHisto
 
 ## Где хранятся данные
 
-Все данные хранятся локально (IndexedDB через DataStore Vencord). В облако ничего не синхронизируется.
+Все данные хранятся локально (IndexedDB через DataStore Equicord). В облако ничего не синхронизируется.
 
 | Ключ | Содержимое |
 | ---- | ---------- |

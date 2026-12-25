@@ -1,6 +1,6 @@
 /*
- * Vencord, a Discord client mod
- * Copyright (c) 2026 Vencord & Equicord contributors
+ * AvatarHistory — an Equicord user plugin
+ * Copyright (c) 2026 VelDanX
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
