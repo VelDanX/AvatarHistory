@@ -27,13 +27,14 @@ import {
     clamp,
     displayNameFor,
     formatDateTime,
+    avatarUrlForOverview,
     copyText,
     imageSrcFor,
     toast
 } from "../common";
 import { placeholderStage, placeholderTile } from "../avatarPlaceholder";
 import { galleryEntries } from "../galleryStore";
-import { applyAvatar, copyUrlForRecord, downloadAvatar } from "./actions";
+import { applyAvatar, applyCroppedAvatar, copyUrlForRecord, downloadAvatar } from "./actions";
 
 interface LightboxState {
     selectedKey: string | null;
@@ -53,7 +54,7 @@ interface LightboxState {
         x: number;
         y: number;
         size: number;
-        unavailable: boolean;
+        busy: boolean;
     } | null;
 }
 
@@ -324,6 +325,27 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                             size: 13,
                             weight: 700,
                             color: "muted"
+                        }
+                    ]
+                },
+                { type: "divider", vertical: true, height: 14 },
+                {
+                    type: "row",
+                    gap: 6,
+                    align: "center",
+                    children: [
+                        {
+                            type: "image",
+                            src: avatarUrlForOverview(userId, 64),
+                            size: 22,
+                            radius: 11
+                        },
+                        {
+                            type: "text",
+                            text: displayNameFor(userId, "Unknown user"),
+                            size: 13,
+                            weight: 600,
+                            color: "text"
                         }
                     ]
                 },
@@ -731,77 +753,39 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                 }
             ]
         };
-        const cropControls: Equicord.UiNode = crop.unavailable
-            ? {
-                type: "row",
-                absolute: true,
-                left: 0,
-                right: 0,
-                bottom: 54,
-                justify: "center",
-                children: [
-                    {
-                        type: "row",
-                        gap: 12,
-                        align: "center",
-                        paddingY: 12,
-                        paddingX: 14,
-                        radius: 12,
-                        border: true,
-                        borderColor: "#ffffff24",
-                        background: "#111214f5",
-                        children: [
-                            { type: "icon", icon: "icons/CircleInformation.svg", size: 22, color: "brand" },
-                            {
-                                type: "stack",
-                                gap: 2,
-                                children: [
-                                    { type: "text", text: "Setting avatar is temporarily unavailable", size: 14, weight: 600 },
-                                    { type: "text", text: "Choosing the crop area works, but applying it will be enabled in a future update.", size: 12, color: "muted" }
-                                ]
-                            },
-                            {
-                                type: "button",
-                                id: "avh-crop-close",
-                                label: "Close",
-                                variant: "secondary",
-                                action: "crop-cancel"
-                            }
-                        ]
-                    }
-                ]
-            }
-            : {
-                type: "row",
-                absolute: true,
-                left: 0,
-                right: 0,
-                bottom: 54,
-                justify: "center",
-                children: [
-                    {
-                        type: "row",
-                        gap: 10,
-                        align: "center",
-                        children: [
-                            {
-                                type: "button",
-                                id: "avh-crop-cancel",
-                                label: "Cancel",
-                                variant: "secondary",
-                                action: "crop-cancel"
-                            },
-                            {
-                                type: "button",
-                                id: "avh-crop-confirm",
-                                label: "Set avatar",
-                                variant: "primary",
-                                action: "crop-confirm"
-                            }
-                        ]
-                    }
-                ]
-            };
+        const cropControls: Equicord.UiNode = {
+            type: "row",
+            absolute: true,
+            left: 0,
+            right: 0,
+            bottom: 54,
+            justify: "center",
+            children: [
+                {
+                    type: "row",
+                    gap: 10,
+                    align: "center",
+                    children: [
+                        {
+                            type: "button",
+                            id: "avh-crop-cancel",
+                            label: "Cancel",
+                            variant: "secondary",
+                            action: "crop-cancel",
+                            disabled: crop.busy
+                        },
+                        {
+                            type: "button",
+                            id: "avh-crop-confirm",
+                            label: crop.busy ? "Setting…" : "Set avatar",
+                            variant: "primary",
+                            action: "crop-confirm",
+                            disabled: crop.busy
+                        }
+                    ]
+                }
+            ]
+        };
         children.push({
             type: "stack",
             width: "100vw",
@@ -1045,20 +1029,29 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             }
             lastActionAt = Date.now();
             if (action === "crop-cancel") {
+                if (state.crop?.busy) return;
                 state.crop = null;
                 refresh();
                 return;
             }
             if (action === "crop-confirm") {
-                if (!state.crop) return;
-                state.crop.unavailable = true;
-                toast("Setting avatar is temporarily unavailable", "info");
+                const crop = state.crop;
+                if (!crop || crop.busy) return;
+                const item = currentItem();
+                if (!item) return;
+                crop.busy = true;
                 refresh();
+                void applyCroppedAvatar(item.userId, item.rec, { x: crop.x, y: crop.y, size: crop.size }).then(ok => {
+                    if (!state.crop) return;
+                    state.crop.busy = false;
+                    if (ok) state.crop = null;
+                    refresh();
+                });
                 return;
             }
             if (action === "crop-move" || action === "crop-resize") {
                 const crop = state.crop;
-                if (!crop || crop.unavailable) return;
+                if (!crop || crop.busy) return;
                 const parts = String(value ?? "").split(",").map(Number);
                 const dx = parts[0], dy = parts[1];
                 if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
@@ -1089,6 +1082,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 return;
             }
             if (action === "wheel") {
+                if (state.crop) return;
                 const parts = String(value ?? "").split(",").map(Number);
                 const [, deltaY, anchorX, anchorY] = parts;
                 if (!Number.isFinite(deltaY)) return;
@@ -1199,7 +1193,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                     x: 0.08,
                     y: 0.08,
                     size: 0.84,
-                    unavailable: false
+                    busy: false
                 };
                 refresh();
                 return;

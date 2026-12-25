@@ -144,8 +144,14 @@ patches/
   The active rail thumbnail is centred; clicking the blank stage edges navigates
   to the previous/next record.
 - Set-avatar buttons are available for any saved avatar; they open a minimal
-  square crop selector (drag the square or its corner to choose the area).
-  Applying the crop is intentionally a temporary "unavailable" stub for now.
+  square crop selector (drag the square or its corner to choose the area) and
+  apply the cropped square through `equicord.images` + `PATCH /users/@me`
+  (animated avatars keep their frames when encoded as GIF).
+- Gallery tiles open the full-window viewer with a rail of the entire gallery;
+  the info pill shows the owner's mini avatar and name next to the counter and
+  zoom. Selected tiles can be downloaded in bulk or deleted together.
+- Uses upstream Equicord-2 `settingsTab` pages (AvatarHistory is registered as
+  a settings tab) and the upstream `equicord.images` API.
 - Local image copies in `~/.local/share/equicord/plugins-data/avatars/<owner>/`
   (`cacheBudgetMegabytes`, `downloadConcurrency`, `objectUrlCacheLimit` settings
   mirror the web plugin): avatars are cached when recorded or first viewed with

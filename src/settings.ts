@@ -24,17 +24,6 @@ import {
     MIN_POLL_INTERVAL_MS
 } from "./config";
 import { autoPollIntervalMs } from "./poll";
-import {
-    handleGalleryAction,
-    handleSettingsPageAction,
-    handleTrackedOverviewAction,
-    handleTransferAction,
-    renderGallery,
-    renderSettingsPage,
-    renderTrackedOverview,
-    renderTransfer
-} from "./ui";
-
 let pollSettingsListener: (() => void) | null = null;
 
 export function setPollSettingsListener(listener: (() => void) | null): void {
@@ -58,30 +47,6 @@ export function setTrackFriendsListener(listener: ((on: boolean) => void) | null
 }
 
 export const settings = definePluginSettings({
-    settingsPage: {
-        type: OptionType.COMPONENT,
-        hidden: true,
-        render: renderSettingsPage,
-        onAction: handleSettingsPageAction
-    },
-    trackedOverview: {
-        type: OptionType.COMPONENT,
-        hidden: true,
-        render: renderTrackedOverview,
-        onAction: handleTrackedOverviewAction
-    },
-    gallery: {
-        type: OptionType.COMPONENT,
-        hidden: true,
-        render: renderGallery,
-        onAction: handleGalleryAction
-    },
-    transfer: {
-        type: OptionType.COMPONENT,
-        hidden: true,
-        render: renderTransfer,
-        onAction: handleTransferAction
-    },
     cacheBudgetMegabytes: {
         type: OptionType.NUMBER,
         default: DEFAULT_BLOB_CACHE_BUDGET_MB,

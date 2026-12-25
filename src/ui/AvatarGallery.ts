@@ -21,6 +21,7 @@ import {
     type GalleryEntry
 } from "./galleryStore";
 import { openAvatarGalleryViewer } from "./lightbox/Lightbox";
+import { downloadAvatar } from "./lightbox/actions";
 
 let galleryModalHandle: Equicord.CustomModalHandle | null = null;
 let galleryLastActionAt = 0;
@@ -275,6 +276,14 @@ export function galleryToolbarNode(entries: GalleryEntry[]): Equicord.UiNode {
             },
             {
                 type: "button",
+                id: "avh-gallery-download-selected",
+                label: `Download selected (${selectedCount})`,
+                variant: "secondary",
+                action: "gallery-download-selected",
+                disabled: selectedCount === 0
+            },
+            {
+                type: "button",
                 id: "avh-gallery-clear",
                 label: "Clear selection",
                 variant: "secondary",
@@ -340,7 +349,7 @@ function buildGalleryWindowBody(): Equicord.UiNode {
                     galleryHeaderNode(entries, true),
                     galleryStorageNode(entries),
                     entries.length
-                        ? galleryGridNode(entries, 520, "avh-gallery-modal")
+                        ? galleryGridNode(entries, 520, "avh-gallery-modal", true)
                         : { type: "text", text: "No avatar records yet.", size: 13, color: "muted" },
                     galleryToolbarNode(entries)
                 ]
@@ -441,6 +450,23 @@ export function handleGalleryAction(action: string): void {
         galleryConfirmingDelete = false;
         gallerySelected.clear();
         refreshGalleryUi();
+        return;
+    }
+    if (action === "gallery-download-selected") {
+        const targets = galleryEntries().filter(entry => gallerySelected.has(entry.key));
+        if (!targets.length) return;
+        void (async () => {
+            let done = 0;
+            for (const entry of targets) {
+                try {
+                    await downloadAvatar(entry.userId, entry.rec);
+                    done++;
+                } catch (e) {
+                    log.warn("Downloading gallery avatar failed", entry.userId, entry.rec.hash, e);
+                }
+            }
+            if (done > 0) toast(`Downloaded ${done} avatar${done === 1 ? "" : "s"}`, "success");
+        })();
         return;
     }
     if (action === "gallery-delete") {

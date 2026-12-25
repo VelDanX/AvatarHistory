@@ -78,6 +78,9 @@ export function toast(text: string, kind: "info" | "success" | "warning" | "dang
 
 export function redrawSettings(): void {
     try {
+        (globalThis as any).equicord?.refreshSettingsTab?.();
+    } catch { }
+    try {
         (globalThis as any).equicord?.ui?.redraw?.();
     } catch { }
 }

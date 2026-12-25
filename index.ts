@@ -18,7 +18,9 @@ import {
     closeGalleryWindow,
     handleExtensionClick,
     handleLightboxKey,
-    renderProfileSection
+    handleSettingsPageAction,
+    renderProfileSection,
+    renderSettingsPage
 } from "./src/ui";
 
 const cleanups: Array<() => void> = [];
@@ -30,6 +32,10 @@ export default definePlugin({
     authors: [{ name: "VelDanX", id: "1348551557355933759" }],
     tags: ["Utility"],
     settings,
+    settingsTab: {
+        render: renderSettingsPage,
+        onAction: handleSettingsPageAction
+    },
 
     gateway: {
         ...gateway,
