@@ -7,6 +7,7 @@
 import "./src/style.css";
 
 import { addProfileSection, removeProfileSection } from "@api/ProfileSections";
+import { ImageIcon } from "@components/Icons";
 import SettingsPlugin from "@plugins/_core/settings";
 import { Logger } from "@utils/Logger";
 import { removeFromArray } from "@utils/misc";
@@ -104,7 +105,7 @@ export default definePlugin({
             key: "equicord_avatar_history",
             title: "AvatarHistory",
             Component: AvatarHistorySettingsTab,
-            Icon: AvatarHistoryIcon,
+            Icon: ImageIcon,
         });
         log.info("AvatarHistory started");
     },
@@ -118,11 +119,3 @@ export default definePlugin({
         log.info("AvatarHistory stopped");
     },
 });
-
-function AvatarHistoryIcon(props: React.SVGProps<SVGSVGElement>) {
-    return (
-        <svg viewBox="0 0 24 24" width={24} height={24} fill="currentColor" {...props}>
-            <path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V5h14v14zM8.5 11.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm-2.5 5h12l-3.5-4.5-2.5 3-2-2.5L6 16z" />
-        </svg>
-    );
-}
