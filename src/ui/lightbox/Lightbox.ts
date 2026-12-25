@@ -48,6 +48,7 @@ interface LightboxState {
     imageMenu: boolean;
     setting: boolean;
     railToken: number;
+    railOffset: number;
     crop: {
         recKey: string;
         userId: string;
@@ -758,7 +759,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                     height: 96,
                     gap: 10,
                     paddingY: 16,
-                    scrollOffset: -(index * (RAIL_SLOT_SIZE + 10)),
+                    scrollOffset: state.railOffset,
                     children: railChildren
                 }
             ]
@@ -919,6 +920,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         imageMenu: false,
         setting: false,
         railToken: 0,
+        railOffset: -(start * (RAIL_SLOT_SIZE + 10)),
         crop: null
     };
     let lastStageClick = 0;
@@ -927,15 +929,30 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
     let closed = false;
     let unsubscribe: (() => void) | null = null;
     let handle: Equicord.CustomModalHandle | null = null;
+    let railAnimTimer: ReturnType<typeof setTimeout> | null = null;
+    let railAnimToken = 0;
 
     const cleanup = (): void => {
         if (closed) return;
         closed = true;
+        railAnimToken++;
+        if (railAnimTimer !== null) {
+            clearTimeout(railAnimTimer);
+            railAnimTimer = null;
+        }
         unsubscribe?.();
         unsubscribe = null;
+        if (openCleanup === cleanup) openCleanup = null;
         if (openHandle === handle) openHandle = null;
         if (lightboxKeyHandler === keyHandler) lightboxKeyHandler = null;
         handle = null;
+    };
+    openCleanup = cleanup;
+    const closeSelf = (): void => {
+        const current = handle;
+        if (!current) return;
+        cleanup();
+        current.close();
     };
 
     const currentResolved = () => resolveSelection(source, state);
@@ -965,7 +982,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             return;
         }
         if (key === "escape") {
-            handle.close();
+            closeSelf();
             return;
         }
         if (key !== "left" && key !== "right" && key !== "arrowleft" && key !== "arrowright") return;
@@ -980,7 +997,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         const previousKey = state.selectedKey;
         const resolved = currentResolved();
         if (!resolved) {
-            handle.close();
+            closeSelf();
             return;
         }
         if (previousKey && previousKey !== lightboxItemKey(resolved.item)) {
@@ -1014,6 +1031,39 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         state.zoom = next;
     };
 
+    const animateRail = (target: number): void => {
+        if (railAnimTimer !== null) {
+            clearTimeout(railAnimTimer);
+            railAnimTimer = null;
+        }
+        const token = ++railAnimToken;
+        const from = state.railOffset;
+        const delta = target - from;
+        if (Math.abs(delta) < 1) {
+            state.railOffset = target;
+            state.railToken++;
+            refresh();
+            return;
+        }
+        const started = Date.now();
+        const duration = 180;
+        const step = (): void => {
+            if (closed || token !== railAnimToken) return;
+            const t = Math.min(1, (Date.now() - started) / duration);
+            const eased = 1 - Math.pow(1 - t, 3);
+            state.railOffset = from + delta * eased;
+            state.railToken++;
+            refresh();
+            if (t < 1) {
+                railAnimTimer = setTimeout(step, 16);
+            } else {
+                state.railOffset = target;
+                railAnimTimer = null;
+            }
+        };
+        step();
+    };
+
     const select = (nextIndex: number, wrap = false): void => {
         const list = galleryItems(source);
         if (!list.length) return;
@@ -1028,8 +1078,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         state.confirmKey = null;
         state.more = false;
         state.imageMenu = false;
-        state.railToken++;
-        refresh();
+        animateRail(-(next * (RAIL_SLOT_SIZE + 10)));
     };
 
     handle = openModal({
@@ -1067,7 +1116,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                         return;
                     }
                 }
-                current.close();
+                closeSelf();
                 return;
             }
             lastActionAt = Date.now();
@@ -1266,7 +1315,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                         toast("Failed to delete avatar", "critical");
                     }
                     if (!galleryItems(source).length) {
-                        current.close();
+                        closeSelf();
                         return;
                     }
                     refresh();
@@ -1383,7 +1432,9 @@ export function openAvatarGalleryViewer(startKey?: string): void {
 export function closeAvatarHistoryModal(): void {
     const handle = openHandle;
     if (!handle) return;
+    openCleanup?.();
     openHandle = null;
+    openCleanup = null;
     lightboxKeyHandler = null;
     try {
         handle.close();
