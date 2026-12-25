@@ -8,6 +8,7 @@ import { classNameFactory } from "@utils/css";
 import { useEffect, useRef, useState } from "@webpack/common";
 
 import { AvatarRecord } from "../../store";
+import { applyAvatar } from "./actions";
 import { STAGE_SIZES, useAvatarImage } from "../useAvatarImage";
 
 const cl = classNameFactory("vc-avh-");
@@ -30,7 +31,7 @@ export function AvatarCropOverlay({ userId, rec, onClose }: {
 }) {
     const { src, onLoad, onError } = useAvatarImage(userId, rec, STAGE_SIZES);
     const [crop, setCrop] = useState<CropRect>({ x: 0.08, y: 0.08, size: 0.84 });
-    const [unavailable, setUnavailable] = useState(false);
+    const [busy, setBusy] = useState(false);
     const frameRef = useRef<HTMLDivElement | null>(null);
     const stageRef = useRef<HTMLDivElement | null>(null);
     const dragRef = useRef<{ mode: "move" | "resize"; startX: number; startY: number; crop: CropRect; } | null>(null);
@@ -40,13 +41,14 @@ export function AvatarCropOverlay({ userId, rec, onClose }: {
             if (e.key !== "Escape") return;
             e.preventDefault();
             e.stopImmediatePropagation();
-            onClose();
+            if (!busy) onClose();
         };
         window.addEventListener("keydown", onKeyDown, true);
         return () => window.removeEventListener("keydown", onKeyDown, true);
-    }, [onClose]);
+    }, [onClose, busy]);
 
     const startDrag = (e: React.PointerEvent, mode: "move" | "resize") => {
+        if (busy) return;
         e.preventDefault();
         e.stopPropagation();
         (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
@@ -84,6 +86,17 @@ export function AvatarCropOverlay({ userId, rec, onClose }: {
         dragRef.current = null;
     };
 
+    const handleConfirm = async (): Promise<void> => {
+        if (busy) return;
+        setBusy(true);
+        try {
+            const ok = await applyAvatar(userId, rec, crop);
+            if (ok) onClose();
+        } finally {
+            setBusy(false);
+        }
+    };
+
     return (
         <div
             className={cl("crop-backdrop")}
@@ -95,7 +108,7 @@ export function AvatarCropOverlay({ userId, rec, onClose }: {
                     <div className={cl("crop-title")}>Set avatar</div>
                     <div className={cl("crop-subtitle")}>Drag the square to move it, or the corner to resize.</div>
                 </div>
-                <button type="button" className={cl("crop-btn")} onClick={onClose}>Cancel</button>
+                <button type="button" className={cl("crop-btn")} onClick={onClose} disabled={busy}>Cancel</button>
             </div>
 
             <div
@@ -135,27 +148,17 @@ export function AvatarCropOverlay({ userId, rec, onClose }: {
                 </div>
             </div>
 
-            {unavailable ? (
-                <div className={cl("crop-unavailable")} role="status">
-                    <span className={cl("crop-unavailable-icon")} aria-hidden="true">
-                        <svg viewBox="0 0 24 24" width={22} height={22} fill="currentColor">
-                            <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z" />
-                        </svg>
-                    </span>
-                    <span className={cl("crop-unavailable-text")}>
-                        <strong>Setting avatar is temporarily unavailable</strong>
-                        <span>Choosing the crop area works, but applying it will be enabled in a future update.</span>
-                    </span>
-                    <button type="button" className={cl("crop-btn")} onClick={onClose}>Close</button>
-                </div>
-            ) : (
-                <div className={cl("crop-actions")}>
-                    <button type="button" className={cl("crop-btn")} onClick={onClose}>Cancel</button>
-                    <button type="button" className={cl("crop-btn", "primary")} onClick={() => setUnavailable(true)}>
-                        Set avatar
-                    </button>
-                </div>
-            )}
+            <div className={cl("crop-actions")}>
+                <button type="button" className={cl("crop-btn")} onClick={onClose} disabled={busy}>Cancel</button>
+                <button
+                    type="button"
+                    className={cl("crop-btn", "primary")}
+                    onClick={() => void handleConfirm()}
+                    disabled={busy}
+                >
+                    {busy ? "Setting…" : "Set avatar"}
+                </button>
+            </div>
         </div>
     );
 }

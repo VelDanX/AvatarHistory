@@ -8,6 +8,7 @@ import { classNameFactory } from "@utils/css";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "@webpack/common";
 
 import { AvatarRecord } from "../../store";
+import { LightboxItem, lightboxItemKey } from "./useLightboxState";
 import { THUMB_SIZES, useAvatarImage } from "../useAvatarImage";
 
 const cl = classNameFactory("vc-avh-");
@@ -125,23 +126,21 @@ function useRailOverflow(rail: React.RefObject<HTMLDivElement | null>, itemCount
 }
 
 export function AvatarRail({
-    userId,
-    recs,
+    items,
     index,
     onSelect,
     railRef,
     registerActiveRef,
     interactive
 }: {
-    userId: string;
-    recs: AvatarRecord[];
+    items: readonly LightboxItem[];
     index: number;
     onSelect(i: number): void;
     railRef: React.RefObject<HTMLDivElement | null>;
     registerActiveRef(el: HTMLImageElement | null): void;
     interactive: boolean;
 }) {
-    const overflow = useRailOverflow(railRef, recs.length);
+    const overflow = useRailOverflow(railRef, items.length);
 
     return (
         // The outer frame hosts the fades and must not scroll itself, or they
@@ -153,11 +152,11 @@ export function AvatarRail({
             "overflow-end": overflow.end
         })} inert={!interactive}>
             <div className={cl("lb-rail-scroll")} ref={railRef}>
-                {recs.map((r, i) => (
+                {items.map((entry, i) => (
                     <RailThumb
-                        key={r.hash}
-                        userId={userId}
-                        rec={r}
+                        key={lightboxItemKey(entry)}
+                        userId={entry.userId}
+                        rec={entry.rec}
                         active={i === index}
                         onSelect={() => onSelect(i)}
                         innerRef={i === index ? registerActiveRef : undefined}

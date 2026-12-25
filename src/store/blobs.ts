@@ -509,12 +509,31 @@ export function blobToDataUrl(blob: Blob, mimeType?: string): Promise<string> {
     });
 }
 
-export async function avatarToDataUrl(userId: string, rec: AvatarRecord): Promise<string | null> {
+export interface AvatarCropRect {
+    x: number;
+    y: number;
+    size: number;
+}
+
+function normalizeCrop(crop?: AvatarCropRect): AvatarCropRect | null {
+    if (!crop) return null;
+    const size = Math.min(1, Math.max(0.05, Number(crop.size) || 1));
+    const x = Math.min(Math.max(0, Number(crop.x) || 0), 1 - size);
+    const y = Math.min(Math.max(0, Number(crop.y) || 0), 1 - size);
+    return { x, y, size };
+}
+
+export async function avatarToDataUrl(userId: string, rec: AvatarRecord, crop?: AvatarCropRect): Promise<string | null> {
     // fetchAvatarBlob already walks every path, size and format candidate; a
     // second walk here would only repeat the same dead requests.
     const blob = await fetchAvatarBlob(userId, rec);
     if (!blob) return null;
     const type = (blob.type ?? "").toLowerCase().split(";")[0].trim();
+    const normalized = normalizeCrop(crop);
+    const full = !normalized || (normalized.x === 0 && normalized.y === 0 && normalized.size === 1);
+    if (!full) {
+        return blobToCroppedPngDataUrl(blob, normalized);
+    }
     if (type === "image/webp" || (!type.startsWith("image/") && rec.format === "webp")) {
         return blobToPngDataUrl(blob);
     }
@@ -524,6 +543,44 @@ export async function avatarToDataUrl(userId: string, rec: AvatarRecord): Promis
     // No trustworthy image MIME: use the record's format so Discord does not
     // receive `data:application/octet-stream` as the avatar.
     return blobToDataUrl(blob, `image/${rec.format}`);
+}
+
+function blobToCroppedPngDataUrl(blob: Blob, crop: AvatarCropRect): Promise<string | null> {
+    return new Promise(resolve => {
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        let settled = false;
+        const timer = setTimeout(() => finish(null), BLOB_FETCH_TIMEOUT_MS);
+        function finish(result: string | null): void {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            img.onload = img.onerror = null;
+            URL.revokeObjectURL(url);
+            resolve(result);
+        }
+        img.onload = () => {
+            const canvas = document.createElement("canvas");
+            const out = 512;
+            canvas.width = out;
+            canvas.height = out;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+                finish(null);
+                return;
+            }
+            const sw = Math.max(1, Math.round(img.naturalWidth * crop.size));
+            const sh = Math.max(1, Math.round(img.naturalHeight * crop.size));
+            const sx = Math.round(img.naturalWidth * crop.x);
+            const sy = Math.round(img.naturalHeight * crop.y);
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(img, sx, sy, sw, sh, 0, 0, out, out);
+            finish(canvas.toDataURL("image/png"));
+        };
+        img.onerror = () => finish(null);
+        img.src = url;
+    });
 }
 
 function blobToPngDataUrl(blob: Blob): Promise<string | null> {

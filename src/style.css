@@ -1396,3 +1396,34 @@
     font-size: 14px;
     color: #fff;
 }
+
+/* Owner pill in the lightbox info bar */
+.vc-avh-lb-owner {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    max-width: 24vw;
+    font-weight: 600;
+    color: var(--text-normal);
+}
+
+.vc-avh-lb-owner-avatar {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    object-fit: cover;
+    flex: 0 0 auto;
+    background: var(--background-modifier-active);
+}
+
+.vc-avh-lb-owner-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-avh-crop-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+}

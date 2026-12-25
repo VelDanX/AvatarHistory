@@ -12,7 +12,8 @@ import type { RenderModalProps } from "@vencord/discord-types";
 
 import { AvatarRecord, cachedBlobBytes, cachedBlobCount, history, removeRecord, subscribeBlobCache, subscribeHistory } from "../store";
 import { forgetAvatarEvidence } from "../tracking";
-import { openAvatarLightbox } from "./lightbox/Lightbox";
+import { openAvatarGalleryLightbox } from "./lightbox/Lightbox";
+import { downloadAvatar } from "./lightbox/actions";
 import { THUMB_SIZES, useAvatarImage } from "./useAvatarImage";
 
 const cl = classNameFactory("vc-avh-");
@@ -199,6 +200,14 @@ function GalleryContent({
         });
     };
 
+    const downloadSelected = async (): Promise<void> => {
+        const targets = entries.filter(entry => selected.has(entry.key));
+        if (!targets.length) return;
+        for (const { userId, rec } of targets) {
+            await downloadAvatar(userId, rec);
+        }
+    };
+
     return (
         <div className={cl("gallery-content", modal && "gallery-content-modal")}>
             <div className={cl("gallery-header")}>
@@ -227,7 +236,6 @@ function GalleryContent({
                         {entries.map(({ key, userId, rec }) => {
                             const isSelected = selected.has(key);
                             const title = `${nameOf(userId)} — ${moment(rec.timestamp).format("D MMM YYYY H:mm")}`;
-                            const userIndex = history[userId]?.records.findIndex(r => r.hash.toLowerCase() === rec.hash.toLowerCase()) ?? 0;
                             return (
                                 <div
                                     key={key}
@@ -238,7 +246,7 @@ function GalleryContent({
                                         className={cl("gallery-open")}
                                         title={title}
                                         aria-label={viewable ? `View ${title}` : title}
-                                        onClick={() => viewable ? openAvatarLightbox(userId, Math.max(0, userIndex)) : toggle(key)}
+                                        onClick={() => viewable ? openAvatarGalleryLightbox(key) : toggle(key)}
                                     >
                                         <GalleryThumb userId={userId} rec={rec} />
                                     </button>
@@ -277,6 +285,14 @@ function GalleryContent({
                     onClick={() => updateGallerySelection(new Set())}
                 >
                     Clear selection
+                </button>
+                <button
+                    type="button"
+                    className={cl("gallery-btn")}
+                    disabled={selectedEntries.length === 0}
+                    onClick={() => void downloadSelected()}
+                >
+                    Download selected ({selectedEntries.length})
                 </button>
                 <button
                     type="button"

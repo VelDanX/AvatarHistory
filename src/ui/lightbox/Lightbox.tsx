@@ -37,7 +37,7 @@ import { ConfirmBar } from "./ConfirmBar";
 import { openGearMenu } from "./gearMenu";
 import { openImageContextMenu } from "./imageMenu";
 import { LightboxToolbar } from "./LightboxToolbar";
-import { edgeNavigationAt, useLightboxState } from "./useLightboxState";
+import { edgeNavigationAt, LightboxItem, LightboxSource, lightboxItemKey, useLightboxState } from "./useLightboxState";
 
 const cl = classNameFactory("vc-avh-");
 const SWIPE_THRESHOLD = 48;
@@ -68,7 +68,24 @@ export function closeAvatarLightbox(): void {
 
 export function openAvatarLightbox(userId: string, initialIndex = 0): void {
     openModal(modalProps => (
-        <AvatarLightbox userId={userId} initialIndex={initialIndex} modalProps={modalProps} />
+        <AvatarLightbox
+            source={{ kind: "user", userId }}
+            initialIndex={initialIndex}
+            modalProps={modalProps}
+        />
+    ), {
+        onCloseRequest() {}
+    });
+}
+
+export function openAvatarGalleryLightbox(initialKey?: string): void {
+    openModal(modalProps => (
+        <AvatarLightbox
+            source={{ kind: "gallery" }}
+            initialIndex={0}
+            initialKey={initialKey}
+            modalProps={modalProps}
+        />
     ), {
         onCloseRequest() {}
     });
@@ -251,7 +268,12 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange }
     );
 }
 
-function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; initialIndex: number; modalProps: RenderModalProps }) {
+function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
+    source: LightboxSource;
+    initialIndex: number;
+    initialKey?: string | null;
+    modalProps: RenderModalProps;
+}) {
     const { onClose } = modalProps;
     useEffect(() => {
         activeClosers.add(onClose);
@@ -260,8 +282,10 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
         };
     }, [onClose]);
     const {
-        recs,
+        items,
+        item,
         rec,
+        userId,
         recCount,
         index,
         setIndex,
@@ -270,7 +294,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
         keySinkRef,
         touchX,
         registerActiveRef,
-    } = useLightboxState(userId, initialIndex, onClose);
+    } = useLightboxState(source, initialIndex, initialKey ?? null, onClose);
     const isSelf = userId === UserStore.getCurrentUser()?.id;
     const tracked = useTrackedUsers();
     const autoTrackedFriend = !isSelf && settings.store.trackFriends && RelationshipStore.isFriend(userId);
@@ -281,9 +305,9 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
         });
     };
 
-    const [deleteTarget, setDeleteTarget] = useState<AvatarRecord | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<LightboxItem | null>(null);
     const [confirmClear, setConfirmClear] = useState(false);
-    const [cropTarget, setCropTarget] = useState<AvatarRecord | null>(null);
+    const [cropTarget, setCropTarget] = useState<LightboxItem | null>(null);
     /** Current stage zoom, mirrored up from StageImage; 1 is the fit size. */
     const [scale, setScale] = useState(ZOOM_MIN);
     const [stageSource, setStageSource] = useState<{ hash: string; url: string; } | null>(null);
@@ -302,7 +326,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
     useEffect(() => {
         setDeleteTarget(null);
         setCropTarget(null);
-    }, [rec?.hash]);
+    }, [userId, rec?.hash]);
 
     // Single source of truth for confirm actions, invoked ONLY from the buttons'
     // onClick. (These used to fire twice: a capture-phase window click listener
@@ -312,8 +336,8 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
         setDeleteTarget(null);
         if (!target) return;
         try {
-            if (await removeRecord(userId, target)) {
-                forgetAvatarEvidence(userId, target.hash);
+            if (await removeRecord(target.userId, target.rec)) {
+                forgetAvatarEvidence(target.userId, target.rec.hash);
                 showToast({ text: "Avatar deleted", variant: "success" });
             }
         } catch {
@@ -353,6 +377,16 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
     const cdnUrl = buildAvatarUrl(userId, rec.hash, rec.format, recordCdnSize(rec, STAGE_SIZES[0]), rec.avatarId);
     const off = date.utcOffset();
     const tz = `${off < 0 ? "-" : "+"}${Math.floor(Math.abs(off) / 60)}${Math.abs(off) % 60 ? `:${String(Math.abs(off) % 60).padStart(2, "0")}` : ""}`;
+    const owner = UserStore.getUser(userId);
+    const ownerName = owner?.globalName ?? owner?.username ?? userId;
+    let ownerAvatar = "";
+    try {
+        ownerAvatar = owner?.avatar
+            ? `https://cdn.discordapp.com/avatars/${userId}/${owner.avatar}.${owner.avatar.startsWith("a_") ? "gif" : "png"}?size=40`
+            : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(userId) >> 22n) % 6n)}.png`;
+    } catch {
+        ownerAvatar = `https://cdn.discordapp.com/embed/avatars/0.png`;
+    }
 
     const handleDownload = (): void => void downloadAvatar(userId, rec);
     const handleCopy = (): void => {
@@ -365,10 +399,10 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
     };
 
     const imageMenuDeps = {
-        onSet: () => setCropTarget(rec),
+        onSet: () => setCropTarget({ userId, rec }),
         onDownload: handleDownload,
         onCopy: handleCopy,
-        onDelete: () => setDeleteTarget(rec),
+        onDelete: () => setDeleteTarget({ userId, rec }),
     };
 
     const gearMenuDeps = {
@@ -423,6 +457,16 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
             />
 
             <div className={cl("lb-info")}>
+                <span className={cl("lb-owner")}>
+                    <img
+                        className={cl("lb-owner-avatar")}
+                        src={ownerAvatar}
+                        alt=""
+                        draggable={false}
+                    />
+                    <span className={cl("lb-owner-name")}>{ownerName}</span>
+                </span>
+                <span className={cl("lb-sep")} aria-hidden="true" />
                 <span className={cl("lb-position")}>
                     <span className={cl("lb-counter")}>{index + 1} of {recCount}</span>
                     <span className={cl("lb-zoom")}>{Math.round(scale * 100)}%</span>
@@ -438,7 +482,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
                 {recCount > 1 && <NavButton dir="left" onClick={() => go(-1)} />}
 
                 <StageImage
-                    key={rec.hash}
+                    key={`${userId}:${rec.hash}`}
                     userId={userId}
                     rec={rec}
                     onContextMenu={e => openImageContextMenu(e, imageMenuDeps)}
@@ -451,10 +495,10 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
 
             <LightboxToolbar
                 rec={rec}
-                onSet={() => setCropTarget(rec)}
+                onSet={() => setCropTarget({ userId, rec })}
                 onDownload={handleDownload}
                 onCopy={handleCopy}
-                onDelete={() => setDeleteTarget(rec)}
+                onDelete={() => setDeleteTarget({ userId, rec })}
                 onMoreClick={e => openGearMenu(e, gearMenuDeps)}
                 onMoreContextMenu={e => openGearMenu(e, gearMenuDeps)}
             />
@@ -478,8 +522,7 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
             )}
 
             <AvatarRail
-                userId={userId}
-                recs={recs}
+                items={items}
                 index={index}
                 onSelect={setIndex}
                 railRef={railRef}
@@ -489,8 +532,8 @@ function AvatarLightbox({ userId, initialIndex, modalProps }: { userId: string; 
 
             {cropTarget && (
                 <AvatarCropOverlay
-                    userId={userId}
-                    rec={cropTarget}
+                    userId={cropTarget.userId}
+                    rec={cropTarget.rec}
                     onClose={() => setCropTarget(null)}
                 />
             )}

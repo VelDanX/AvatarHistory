@@ -13,6 +13,7 @@ import { FluxDispatcher, moment, RestAPI, showToast, UserStore } from "@webpack/
 import { BLOB_FETCH_SIZES, IMPORT_MAX_FILE_BYTES } from "../../config";
 import {
     AvatarRecord,
+    AvatarCropRect,
     avatarToDataUrl,
     buildAvatarRecord,
     buildAvatarUrl,
@@ -65,17 +66,18 @@ export async function rememberCurrentAvatar(userId: string): Promise<boolean> {
 }
 
 /** Sets the given historical avatar on the current user's profile. Shows its own toasts. */
-export async function applyAvatar(userId: string, rec: AvatarRecord): Promise<void> {
+export async function applyAvatar(userId: string, rec: AvatarRecord, crop?: AvatarCropRect): Promise<boolean> {
     try {
-        const dataUrl = await avatarToDataUrl(userId, rec);
+        const dataUrl = await avatarToDataUrl(userId, rec, crop);
         if (!dataUrl) {
             showToast({ text: "Could not load the avatar image", variant: "critical" });
-            return;
+            return false;
         }
         const res = await RestAPI.patch({ url: "/users/@me", body: { avatar: dataUrl } });
         const self = (res as { body?: User; })?.body;
         if (self?.id) FluxDispatcher.dispatch({ type: "CURRENT_USER_UPDATE", user: self });
         showToast({ text: "Avatar updated", variant: "success" });
+        return true;
     } catch (err) {
         const e = err as { body?: { message?: string; }; };
         const message = e?.body?.message;
@@ -84,6 +86,7 @@ export async function applyAvatar(userId: string, rec: AvatarRecord): Promise<vo
         } else {
             showToast({ text: "Failed to set avatar", variant: "critical" });
         }
+        return false;
     }
 }
 

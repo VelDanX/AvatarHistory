@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { useCallback, useEffect, useRef, useState } from "@webpack/common";
+import { useCallback, useEffect, useReducer, useRef, useState } from "@webpack/common";
 
-import { sameHash, useHistory } from "../../store";
+import { AvatarRecord, history, subscribeHistory, useHistory } from "../../store";
 
 /** Minimum distance from the screen edge before a click navigates the lightbox. */
 const CLICK_ZONE_MARGIN = 180;
@@ -22,26 +22,59 @@ export function edgeNavigationAt(clientX: number, clientY: number, width: number
     return 0;
 }
 
-/** Current index, records, shared refs, and the global Esc/arrow subscriptions. */
-export function useLightboxState(userId: string, initialIndex: number, onClose: () => void) {
-    const recs = useHistory(userId);
+export interface LightboxItem {
+    userId: string;
+    rec: AvatarRecord;
+}
+
+export type LightboxSource = { kind: "user"; userId: string; } | { kind: "gallery"; };
+
+export function lightboxItemKey(item: Pick<LightboxItem, "userId" | "rec">): string {
+    return `${item.userId}:${item.rec.hash.toLowerCase()}`;
+}
+
+export function galleryLightboxItems(): LightboxItem[] {
+    const items: LightboxItem[] = [];
+    for (const [userId, entry] of Object.entries(history)) {
+        for (const rec of entry.records) items.push({ userId, rec });
+    }
+    return items.sort((a, b) => b.rec.timestamp - a.rec.timestamp);
+}
+
+/** Current index, items, shared refs, and the global Esc/arrow subscriptions. */
+export function useLightboxState(
+    source: LightboxSource,
+    initialIndex: number,
+    initialKey: string | null,
+    onClose: () => void
+) {
+    const [, force] = useReducer((x: number) => x + 1, 0);
+    useEffect(() => source.kind === "gallery" ? subscribeHistory(force) : undefined, [source.kind]);
+
+    const userRecords = useHistory(source.kind === "user" ? source.userId : "");
+    const items: LightboxItem[] = source.kind === "gallery"
+        ? galleryLightboxItems()
+        : userRecords.map(rec => ({ userId: source.userId, rec }));
+
     // Selection follows the avatar, not its numeric slot: a new record arriving
     // while the lightbox is open must not silently swap the picture under the
     // cursor (or make a confirmation apply to a different one).
-    const [selectedHash, setSelectedHash] = useState<string | null>(() => recs[initialIndex]?.hash ?? null);
-    const recCount = recs.length;
-    const selectedIndex = recs.findIndex(r => selectedHash != null && sameHash(r.hash, selectedHash));
+    const [selectedKey, setSelectedKey] = useState<string | null>(() => {
+        if (initialKey) return initialKey;
+        const item = items[initialIndex];
+        return item ? lightboxItemKey(item) : null;
+    });
+    const recCount = items.length;
+    const selectedIndex = items.findIndex(item => selectedKey != null && lightboxItemKey(item) === selectedKey);
     const lastValidIndexRef = useRef(initialIndex);
     const fallbackIndex = Math.max(0, Math.min(lastValidIndexRef.current, recCount - 1));
     const index = selectedIndex === -1 ? fallbackIndex : selectedIndex;
-    const rec = recs[index];
+    const item = items[index];
+    const rec = item?.rec;
 
     useEffect(() => {
         if (selectedIndex !== -1) lastValidIndexRef.current = selectedIndex;
     }, [selectedIndex]);
-
-    const recRef = useRef(rec);
-    recRef.current = rec;
 
     const railRef = useRef<HTMLDivElement | null>(null);
     const activeRef = useRef<HTMLImageElement | null>(null);
@@ -55,16 +88,16 @@ export function useLightboxState(userId: string, initialIndex: number, onClose: 
     }, []);
 
     const setIndex = useCallback((nextIndex: number): void => {
-        const target = recs[nextIndex];
-        if (target) setSelectedHash(target.hash);
-    }, [recs]);
+        const target = items[nextIndex];
+        if (target) setSelectedKey(lightboxItemKey(target));
+    }, [items]);
 
     const go = useCallback((dir: number) => {
         if (!recCount) return;
         const currentIndex = selectedIndex === -1 ? fallbackIndex : selectedIndex;
-        const next = recs[(currentIndex + dir + recCount) % recCount];
-        if (next) setSelectedHash(next.hash);
-    }, [fallbackIndex, recCount, recs, selectedIndex]);
+        const next = items[(currentIndex + dir + recCount) % recCount];
+        if (next) setSelectedKey(lightboxItemKey(next));
+    }, [fallbackIndex, items, recCount, selectedIndex]);
 
     // Focus the key sink and wire up the global Esc/arrow consumers.
     useEffect(() => {
@@ -93,9 +126,9 @@ export function useLightboxState(userId: string, initialIndex: number, onClose: 
             return;
         }
         if (selectedIndex !== -1) return;
-        const fallback = recs[Math.min(lastValidIndexRef.current, recCount - 1)];
-        if (fallback) setSelectedHash(fallback.hash);
-    }, [recCount, recs, selectedIndex, onClose]);
+        const fallback = items[Math.min(lastValidIndexRef.current, recCount - 1)];
+        if (fallback) setSelectedKey(lightboxItemKey(fallback));
+    }, [items, recCount, selectedIndex, onClose]);
 
     // Keep the active thumbnail scrolled into the middle of the rail.
     useEffect(() => {
@@ -109,13 +142,14 @@ export function useLightboxState(userId: string, initialIndex: number, onClose: 
     }, [index]);
 
     return {
-        recs,
+        items,
+        item,
         rec,
+        userId: item?.userId ?? (source.kind === "user" ? source.userId : ""),
         recCount,
         index,
         setIndex,
         go,
-        recRef,
         railRef,
         activeRef,
         keySinkRef,
