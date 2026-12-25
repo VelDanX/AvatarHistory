@@ -64,7 +64,7 @@ export function nameOf(user: any): string | undefined {
 export function displayNameFor(userId: string, fallback = userId): string {
     const me = UserStore.getCurrentUser();
     if (me?.id === userId) return nameOf(me) ?? fallback;
-    const known = resolveKnownUser(userId);
+    const known = resolveKnownUser(userId) ?? (globalThis as any).equicord?.users?.get?.(userId);
     return (known && nameOf(known)) || fallback;
 }
 
