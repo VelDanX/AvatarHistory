@@ -1293,10 +1293,10 @@
 
 .vc-avh-crop-handle {
     position: absolute;
-    right: -9px;
-    bottom: -9px;
-    width: 18px;
-    height: 18px;
+    right: 4px;
+    bottom: 4px;
+    width: 22px;
+    height: 22px;
     border-radius: 50%;
     border: 2px solid #111214;
     background: #fff;
@@ -1308,7 +1308,7 @@
 .vc-avh-crop-handle::after {
     content: "";
     position: absolute;
-    inset: 4px;
+    inset: 6px;
     border-right: 2px solid #111214;
     border-bottom: 2px solid #111214;
     transform: rotate(-45deg);

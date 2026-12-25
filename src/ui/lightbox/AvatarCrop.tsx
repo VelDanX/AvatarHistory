@@ -30,7 +30,7 @@ export function AvatarCropOverlay({ userId, rec, onClose }: {
     onClose(): void;
 }) {
     const { src, onLoad, onError } = useAvatarImage(userId, rec, STAGE_SIZES);
-    const [crop, setCrop] = useState<CropRect>({ x: 0.08, y: 0.08, size: 0.84 });
+    const [crop, setCrop] = useState<CropRect>({ x: 0, y: 0, size: 1 });
     const [busy, setBusy] = useState(false);
     const frameRef = useRef<HTMLDivElement | null>(null);
     const stageRef = useRef<HTMLDivElement | null>(null);
