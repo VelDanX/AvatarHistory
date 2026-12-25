@@ -102,7 +102,7 @@ export function renderSettingsPage(): Equicord.UiNode {
                     },
                     galleryStorageNode(entries),
                     entries.length
-                        ? galleryGridNode(pageEntries, 380, "avh-gallery-page", true)
+                        ? galleryGridNode(pageEntries, 0, "avh-gallery-page", true)
                         : { type: "text", text: "No avatar records yet.", size: 13, color: "muted" },
                     {
                         type: "row",

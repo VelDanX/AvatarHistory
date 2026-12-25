@@ -150,9 +150,7 @@ export function renderTrackedOverview(): Equicord.UiNode {
     });
 
     children.push({
-        type: "scroll",
-        id: "avh-tracked-list",
-        maxHeight: 260,
+        type: "stack",
         gap: 4,
         children: rows
     });

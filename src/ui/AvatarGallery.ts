@@ -174,21 +174,21 @@ function galleryTileNode(entry: GalleryEntry, viewable = false): Equicord.UiNode
 }
 
 export function galleryGridNode(entries: GalleryEntry[], maxHeight: number, id: string, viewable = false): Equicord.UiNode {
+    const row: Equicord.UiNode = {
+        type: "row",
+        width: "100%",
+        gap: 8,
+        wrap: true,
+        align: "start",
+        children: entries.map(entry => galleryTileNode(entry, viewable))
+    };
+    if (!maxHeight || maxHeight <= 0) return row;
     return {
         type: "scroll",
         id,
         maxHeight,
         gap: 8,
-        children: [
-            {
-                type: "row",
-                width: "100%",
-                gap: 8,
-                wrap: true,
-                align: "start",
-                children: entries.map(entry => galleryTileNode(entry, viewable))
-            }
-        ]
+        children: [row]
     };
 }
 
