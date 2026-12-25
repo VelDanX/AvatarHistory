@@ -1048,8 +1048,10 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             if (action === "backdrop") {
                 // GPUI sends the same mouse-up to overlapping hitboxes, so a
                 // click on a rail thumb/menu row also reaches the full-screen
-                // backdrop right after the real action. Ignore that echo.
+                // backdrop right after the real action. Ignore that echo, and
+                // the drag-pan release echo as well.
                 if (Date.now() - lastActionAt < 350) return;
+                if (Date.now() - lastPanAt < 500) return;
                 if (state.crop) return;
                 if (state.more || state.imageMenu) {
                     state.more = false;
@@ -1133,6 +1135,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 return;
             }
             if (action === "pan") {
+                lastPanAt = Date.now();
                 if (state.zoom <= ZOOM_MIN + 0.001) return;
                 const parts = String(value ?? "").split(",").map(Number);
                 const dx = parts[0], dy = parts[1];
@@ -1140,7 +1143,6 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 const limit = (state.zoom - 1) / 2;
                 state.panX = clamp(state.panX + dx, -limit, limit);
                 state.panY = clamp(state.panY + dy, -limit, limit);
-                lastPanAt = Date.now();
                 refresh();
                 return;
             }
