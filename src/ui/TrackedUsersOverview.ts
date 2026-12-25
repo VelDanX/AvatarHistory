@@ -44,9 +44,7 @@ function overviewEntries(): OverviewEntry[] {
 
 function sourceBadge(source: "self" | "friend" | "manual"): Equicord.UiNode {
     const text = source === "self" ? "YOU" : source === "friend" ? "FRIEND" : "MANUAL";
-    const color = source === "self" ? "#a5b0ff" : source === "friend" ? "#65bd82" : "#faa61a";
-    const bg = source === "self" ? "#5865f233" : source === "friend" ? "#3ba55c2e" : "#faa61a29";
-    return { type: "badge", text, color, bg };
+    return { type: "badge", text, color: "muted", bg: "#ffffff1a" };
 }
 
 export function renderTrackedOverview(): Equicord.UiNode {
