@@ -7,7 +7,7 @@
 import { useSettings } from "@api/Settings";
 import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
-import { Alerts, moment, openModal, showToast, useEffect, useReducer, UserStore } from "@webpack/common";
+import { Alerts, moment, openModal, showToast, useEffect, useReducer, useState, UserStore } from "@webpack/common";
 import type { RenderModalProps } from "@vencord/discord-types";
 
 import { AvatarRecord, cachedBlobBytes, cachedBlobCount, history, removeRecord, subscribeBlobCache, subscribeHistory } from "../store";
@@ -131,13 +131,17 @@ function useGallerySelection(): Set<string> {
     return gallerySelection;
 }
 
+const GALLERY_PAGE_SIZE = 36;
+
 function GalleryContent({
     modal = false,
     viewable = false,
+    paged = false,
     onClose
 }: {
     modal?: boolean;
     viewable?: boolean;
+    paged?: boolean;
     onClose?(): void;
 }) {
     useSettings(SETTINGS_PATHS);
@@ -156,6 +160,14 @@ function GalleryContent({
     const entries = galleryEntries();
     const selectedEntries = entries.filter(entry => selected.has(entry.key));
     const allSelected = entries.length > 0 && selectedEntries.length === entries.length;
+    const [page, setPage] = useState(0);
+    const pageCount = Math.max(1, Math.ceil(entries.length / GALLERY_PAGE_SIZE));
+    const safePage = Math.max(0, Math.min(page, pageCount - 1));
+    useEffect(() => {
+        if (page !== safePage) setPage(safePage);
+    }, [page, safePage]);
+    const pageStart = paged ? safePage * GALLERY_PAGE_SIZE : 0;
+    const visibleEntries = paged ? entries.slice(pageStart, pageStart + GALLERY_PAGE_SIZE) : entries;
 
     const toggle = (key: string): void => {
         const next = new Set(selected);
@@ -214,6 +226,11 @@ function GalleryContent({
                 <div className={cl("gallery-header-title")}>
                     <span className={cl("gallery-title")}>Avatar gallery</span>
                     <span className={cl("gallery-count")}>{entries.length}</span>
+                    {paged && entries.length > 0 && (
+                        <span className={cl("gallery-range")}>
+                            {pageStart + 1}–{pageStart + visibleEntries.length} of {entries.length}
+                        </span>
+                    )}
                 </div>
                 {modal ? (
                     <button type="button" className={cl("gallery-btn")} onClick={() => onClose?.()}>
@@ -221,7 +238,7 @@ function GalleryContent({
                     </button>
                 ) : (
                     <button type="button" className={cl("gallery-btn")} onClick={() => openAvatarGalleryModal()}>
-                        Open gallery
+                        Open window
                     </button>
                 )}
             </div>
@@ -233,7 +250,7 @@ function GalleryContent({
             ) : (
                 <div className={cl("gallery-scroll", modal && "gallery-scroll-modal")}>
                     <div className={cl("gallery-grid")}>
-                        {entries.map(({ key, userId, rec }) => {
+                        {visibleEntries.map(({ key, userId, rec }) => {
                             const isSelected = selected.has(key);
                             const title = `${nameOf(userId)} — ${moment(rec.timestamp).format("D MMM YYYY H:mm")}`;
                             return (
@@ -266,6 +283,28 @@ function GalleryContent({
                             );
                         })}
                     </div>
+                </div>
+            )}
+
+            {paged && pageCount > 1 && (
+                <div className={cl("gallery-pagination")}>
+                    <button
+                        type="button"
+                        className={cl("gallery-btn")}
+                        disabled={safePage <= 0}
+                        onClick={() => setPage(p => Math.max(0, p - 1))}
+                    >
+                        Previous
+                    </button>
+                    <span className={cl("gallery-range")}>Page {safePage + 1} of {pageCount}</span>
+                    <button
+                        type="button"
+                        className={cl("gallery-btn")}
+                        disabled={safePage >= pageCount - 1}
+                        onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))}
+                    >
+                        Next
+                    </button>
                 </div>
             )}
 
@@ -351,10 +390,10 @@ function AvatarGalleryModal({ modalProps }: { modalProps: RenderModalProps; }) {
     );
 }
 
-export function AvatarGallerySection({ viewable = false }: { viewable?: boolean; }) {
+export function AvatarGallerySection({ viewable = false, paged = false }: { viewable?: boolean; paged?: boolean; }) {
     return (
         <div className={cl("gallery-section")}>
-            <GalleryContent viewable={viewable} />
+            <GalleryContent viewable={viewable} paged={paged} />
         </div>
     );
 }

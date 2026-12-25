@@ -66,7 +66,7 @@ export function AvatarHistorySettingsTab() {
             </div>
 
             <section className={cl("tab-section")}>
-                <AvatarGallerySection viewable />
+                <AvatarGallerySection viewable paged />
             </section>
 
             <section className={cl("tab-section")}>

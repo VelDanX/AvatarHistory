@@ -1414,3 +1414,36 @@
     opacity: 0.55;
     cursor: default;
 }
+
+.vc-avh-gallery-range {
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.vc-avh-gallery-pagination {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-avh-gallery-scroll,
+.vc-avh-tracked-overview-list {
+    scroll-behavior: smooth;
+}
+
+.vc-avh-tab {
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+}
+
+.vc-avh-tab-section .vc-avh-gallery-scroll {
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+}
+
+.vc-avh-lb-info {
+    align-items: center;
+}
