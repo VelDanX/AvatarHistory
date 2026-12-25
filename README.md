@@ -1,7 +1,7 @@
 # AvatarHistory for Equicord-2 (Discord Phoenix)
 
-TypeScript plugin port of the web plugin for
-[Equicord-2](https://github.com/Equicord/Equicord-2) (`dev` branch).
+AvatarHistory plugin for [Equicord-2](https://github.com/Equicord/Equicord-2), the
+native Equicord client for Discord Phoenix (`dev` branch).
 
 ## Install
 
@@ -27,11 +27,9 @@ TypeScript plugin port of the web plugin for
    The Linux `fetch` transport links `libcurl`, so building Equicord-2 on Linux
    needs its development package (`libcurl.so` / `libcurl4-openssl-dev`).
 
-   The patch is written against Equicord-2 commit
-   `da66399dfdd6b77b1893fb5c56263cb03041c43f` (the snapshot tested here).
-   Newer Equicord-2 `dev` snapshots moved the REST/fetch code and already carry
-   their own Linux transport; rebase the UI hunks onto them if you update the
-   loader.
+   The patch is written against Equicord-2 `dev` commit
+   `ac82571` (the snapshot tested here). Upstream `dev` already carries Linux
+   REST support (`api/rest.rs`); the patch keeps the UI and blob hooks.
 2. Copy this plugin directory into the Equicord-2 checkout as
    `plugins/avatarHistory/`, then build:
 
@@ -59,7 +57,7 @@ image nodes or sections.
 
 ## Layout
 
-The Equicord-2 port follows the reference plugin's module layout, adapted to the
+The plugin follows the classic AvatarHistory module layout, adapted to the
 Phoenix host (declarative `UiNode` trees, the `equicord` bridge and the host
 patch):
 
@@ -100,13 +98,13 @@ patches/
   equicord2-ui-hooks.patch   # host-side overlay modal / UI / blob / settings-page hooks
 ```
 
-## What this port does
+## What this plugin does
 
 - Tracks your own avatar, explicitly tracked users and optionally all friends.
 - Captures avatar changes from gateway events: `READY`, `USER_UPDATE`,
   `GUILD_MEMBER_UPDATE`, `GUILD_MEMBERS_CHUNK`, `MESSAGE_CREATE`,
   `PRESENCE_UPDATE`.
-- Stores metadata in `@api/DataStore` under the same keys as the web plugin
+- Stores metadata in `@api/DataStore` under the same keys as the classic plugin
   (`vc-avh-history`, `vc-avh-tracked`, history version 2).
 - Probes avatars on the CDN with `fetch` GET requests of the 256 px variant
   when the host supports it (Linux x86-64 through the patch's native Rust
@@ -119,7 +117,7 @@ patches/
   the hash differs) with the stored current avatar. If the picture is
   identical, it replaces the current record's hash in place instead of adding
   a duplicate history entry; the newest `/users/@me/avatars` entry that is
-  only a twin of the live hash is skipped like in the web plugin.
+  only a twin of the live hash is skipped like in the classic plugin.
 - Removes records whose CDN URL definitively stops resolving (paced GET probes
   on startup for own history, recent sync and reset; inconclusive or network
   errors never delete anything).
@@ -130,7 +128,7 @@ patches/
 - Re-runs the startup gap fill and recent-avatar pull when gateway `READY`
   arrives, because the plugin starts before Phoenix has its current user or
   cached friends.
-- Profile section with the reference layout: "Avatar history" header, change
+- Profile section with the usual layout: "Avatar history" header, change
   count, arrow and a 4-thumbnail clickable preview that opens the gallery on
   the clicked avatar.
 - Dedicated **AvatarHistory** settings page (settings sidebar → AvatarHistory),
@@ -154,12 +152,12 @@ patches/
   a settings tab) and the upstream `equicord.images` API.
 - Local image copies in `~/.local/share/equicord/plugins-data/avatars/<owner>/`
   (`cacheBudgetMegabytes`, `downloadConcurrency`, `objectUrlCacheLimit` settings
-  mirror the web plugin): avatars are cached when recorded or first viewed with
+  mirror the classic plugin): avatars are cached when recorded or first viewed with
   the best CDN variant (`1024/512/256`), survive deleted CDN hashes, are moved
   with same-image hash rewrites, included in JSON export/import, and restored
   when re-importing an export into existing history. Records whose CDN URL and
   copy are both gone render a dated "Invalid image" placeholder.
-- Full-window transparent lightbox matching the web plugin's layout and
+- Full-window transparent lightbox matching the classic plugin's layout and
   actions: dark backdrop, top-left info pill (position, live zoom percentage,
   date/time with UTC offset and dimensions), centered square stage with
   Previous/Next arrow buttons, wheel zoom anchored under
@@ -174,12 +172,12 @@ patches/
 - Settings components: tracked users overview (avatar, name, IDs with copy,
   you/friend/manual badge, untrack button for manual users) and history
   transfer/history stats. Setting texts for `pollTracked`, `gatewaySync`,
-  `pollIntervalMode` and `pollIntervalSeconds` follow the web plugin.
+  `pollIntervalMode` and `pollIntervalSeconds` follow the classic plugin.
 - Context menu rows: Remember current avatar, Track/Stop tracking avatar
   changes (disabled when friend auto-tracking covers the user), Sync recent
   avatars from Discord and Reset avatar history (all users, confirmation) for
   the current user.
-- JSON export/import in the same `version: 1` shape as the web plugin
+- JSON export/import in the same `version: 1` shape as the classic plugin
   (local copies are embedded in `blobs` and restored on import).
 
 ## Known host limits
@@ -196,9 +194,9 @@ patches/
   than DOM object URLs; the object-URL cache setting is shown for parity and
   tracks recently rendered local paths. WebP data URLs are not converted to
   PNG for Set avatar.
-- The lightbox does not yet support drag panning, edge-click navigation or
-  backdrop blur. More and the image menu open inline panels instead of native
-  context menus, and hover/zoom transitions are instantaneous.
+- The lightbox supports drag panning and edge-click navigation; backdrop blur,
+  rail edge fades, native context menus and hover/zoom transitions are still
+  host-limited. More and the image menu open inline panels.
 - Lightbox keyboard shortcuts rely on the host patch's Linux overlay key route;
   on other hosts they need the `equicord:keydown` event.
 - The overlay modal, `vw`/`vh`/`calc`/`fitSquare` styles, scroll offsets,
@@ -217,4 +215,4 @@ patches/
 - Live Phoenix verification covers the overlay lightbox layout, profile preview,
   wheel and double-click zoom, menu/navigation actions, confirm bars, Escape
   handling and the settings tracked-users/transfer components; the regular
-  Equicord web plugin remains the UI reference.
+  UI behavior matches the Equicord plugin.

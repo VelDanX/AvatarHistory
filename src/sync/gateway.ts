@@ -1,6 +1,6 @@
 /*
- * AvatarHistory — Equicord-2 (Discord Phoenix) port
- * Copyright (c) 2026 Vencord & Equicord contributors
+ * AvatarHistory — Equicord-2 (Discord Phoenix) plugin
+ * Copyright (c) 2026 VelDanX
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
