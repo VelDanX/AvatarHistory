@@ -453,23 +453,15 @@ index fe65f1a..b18a29f 100644
          }
      };
 diff --git a/crates/equicord-loader/src/components/gpui/modal.rs b/crates/equicord-loader/src/components/gpui/modal.rs
-index 36d65da..78dd7a5 100644
+index 36d65da..2eb2ead 100644
 --- a/crates/equicord-loader/src/components/gpui/modal.rs
 +++ b/crates/equicord-loader/src/components/gpui/modal.rs
-@@ -1444,8 +1444,20 @@ unsafe extern "C-unwind" fn render_view(
+@@ -1444,8 +1444,13 @@ unsafe extern "C-unwind" fn render_view(
      RENDER_APP.store(_app as usize, Ordering::Relaxed);
      RENDER_WINDOW.store(window as usize, Ordering::Relaxed);
      let _render_guard = RenderCtxGuard;
--    let mut body = super::render_with_app(_app, || Gpui.block_presses_behind(content(&Gpui, &name)));
 +    let overlay = crate::components::plugin_modal::is_overlay_modal();
-+    let mut body = super::render_with_app(_app, || {
-+        let content = content(&Gpui, &name);
-+        if overlay {
-+            Gpui.block_mouse(content)
-+        } else {
-+            Gpui.block_presses_behind(content)
-+        }
-+    });
+     let mut body = super::render_with_app(_app, || Gpui.block_presses_behind(content(&Gpui, &name)));
      drop(_render_guard);
 +    if overlay {
 +        Gpui.into_any(body, sret);
@@ -588,7 +580,7 @@ index d165a9e..a3f3778 100644
              }) as *mut usize;
              if !rc.is_null() {
 diff --git a/crates/equicord-loader/src/components/plugin_modal.rs b/crates/equicord-loader/src/components/plugin_modal.rs
-index 45c44c9..0878c8b 100644
+index 45c44c9..34b5690 100644
 --- a/crates/equicord-loader/src/components/plugin_modal.rs
 +++ b/crates/equicord-loader/src/components/plugin_modal.rs
 @@ -106,9 +106,9 @@ const SMALL: u8 = 1;
@@ -603,7 +595,7 @@ index 45c44c9..0878c8b 100644
  const SPACE_BETWEEN: u8 = 6;
  const SPACE_AROUND: u8 = 8;
  
-@@ -163,6 +163,7 @@ struct ActivePluginModal {
+@@ -163,9 +163,15 @@ struct ActivePluginModal {
      size: u8,
      body: Value,
      footer: Vec<Value>,
@@ -611,23 +603,41 @@ index 45c44c9..0878c8b 100644
  }
  
  static ACTIVE_MODAL: Mutex<Option<ActivePluginModal>> = Mutex::new(None);
-@@ -307,9 +308,186 @@ fn on_modal_slide(arg: &str, fraction: f32, _: *mut c_void) {
++static LAST_MODAL_VIEWPORT: Mutex<Option<[f32; 2]>> = Mutex::new(None);
++
++fn modal_viewport() -> Option<[f32; 2]> {
++    *LAST_MODAL_VIEWPORT.lock().unwrap_or_else(|e| e.into_inner())
++}
+ 
+ fn parse_size(raw: Option<&str>) -> u8 {
+     match raw.unwrap_or("lg") {
+@@ -307,9 +313,197 @@ fn on_modal_slide(arg: &str, fraction: f32, _: *mut c_void) {
  }
  
  pub(super) fn on_modal_click(token: &str, _app: *mut c_void) {
 +    if token == "backdrop"
 +        && let Some([x, y]) = *LAST_POINTER.lock().unwrap_or_else(|e| e.into_inner())
-+        && let Some([width, height]) = Gpui::render_viewport()
-+        && y >= height * 0.2
-+        && y <= height - 190.0
++        && let Some([width, height]) = modal_viewport()
 +    {
-+        if x < width * 0.5 - 180.0 {
-+            dispatch_modal_action_value(token, Some("prev"));
++        // The stage image/overlay overlaps the full-screen backdrop; a click or drag
++        // released inside the frame belongs to the stage, not to the backdrop.
++        if let Some((cx, cy, frame)) = stage_frame()
++            && (x - cx).abs() <= frame * 0.5
++            && (y - cy).abs() <= frame * 0.5
++        {
 +            return;
 +        }
-+        if x > width * 0.5 + 180.0 {
-+            dispatch_modal_action_value(token, Some("next"));
-+            return;
++        if y >= height * 0.2
++            && y <= height - 190.0
++        {
++            if x < width * 0.5 - 180.0 {
++                dispatch_modal_action_value(token, Some("prev"));
++                return;
++            }
++            if x > width * 0.5 + 180.0 {
++                dispatch_modal_action_value(token, Some("next"));
++                return;
++            }
 +        }
 +    }
      dispatch_modal_action(token, None);
@@ -662,7 +672,7 @@ index 45c44c9..0878c8b 100644
 +        )
 +    };
 +    let _ = overlay;
-+    let [width, height] = Gpui::render_viewport()?;
++    let [width, height] = modal_viewport()?;
 +    let [max, margin_x, margin_y] = stage;
 +    let frame = (width - margin_x).min(height - margin_y).min(max).max(80.0);
 +    let stage_height = (height - 252.0).max(80.0);
@@ -698,15 +708,16 @@ index 45c44c9..0878c8b 100644
 +pub fn handle_pan_event(kind: u32, event: *const u8) -> bool {
 +    const MOUSE_DOWN: u32 = 10;
 +    const MOUSE_UP: u32 = 11;
-+    const MOUSE_MOVE: u32 = 12;
++    const MOUSE_MOVE: u32 = 13;
 +    if event.is_null() {
 +        return false;
 +    }
-+    // SAFETY: Linux x86-64 PlatformInput keeps the pointer position at +8/+12 for everything except scroll.
++    // SAFETY: a mouse_move keeps its window position at +0x04; mouse_down/up at +0x08.
++    let at = if kind == MOUSE_MOVE { 0x04 } else { 0x08 };
 +    let pointer = unsafe {
 +        [
-+            event.add(8).cast::<f32>().read_unaligned(),
-+            event.add(12).cast::<f32>().read_unaligned(),
++            event.add(at).cast::<f32>().read_unaligned(),
++            event.add(at + 4).cast::<f32>().read_unaligned(),
 +        ]
 +    };
 +    if !pointer[0].is_finite() || !pointer[1].is_finite() {
@@ -756,8 +767,8 @@ index 45c44c9..0878c8b 100644
 +        return false;
 +    }
 +    if kind == MOUSE_MOVE {
-+        // SAFETY: MouseMoveEvent keeps the pressed button byte at +8, which is +0x10 after the enum tag.
-+        let button = unsafe { *event.add(0x10) };
++        // SAFETY: MouseMoveEvent keeps its pressed button byte at +8 in the payload (+0x0c after the tag).
++        let button = unsafe { *event.add(0x0c) };
 +        let mut guard = PAN.lock().unwrap_or_else(|e| e.into_inner());
 +        let Some(state) = guard.as_mut() else {
 +            return false;
@@ -798,7 +809,7 @@ index 45c44c9..0878c8b 100644
  fn on_modal_input(place: &'static str, value: &str) {
      if let Some(action) = input_action(place) {
          dispatch_modal_action(&action, Some(value));
-@@ -417,7 +595,15 @@ fn emit_modal_close(closed: Option<ActivePluginModal>) {
+@@ -417,7 +611,15 @@ fn emit_modal_close(closed: Option<ActivePluginModal>) {
      }
  }
  
@@ -815,7 +826,7 @@ index 45c44c9..0878c8b 100644
      let modal_size = parse_size(size);
      #[cfg(test)]
      OPENED.lock().unwrap_or_else(|e| e.into_inner()).push(body.clone());
-@@ -435,6 +621,7 @@ pub fn open_custom(id: u64, owner: String, title: String, size: Option<&str>, bo
+@@ -435,6 +637,7 @@ pub fn open_custom(id: u64, owner: String, title: String, size: Option<&str>, bo
              size: modal_size,
              body,
              footer,
@@ -823,7 +834,7 @@ index 45c44c9..0878c8b 100644
          });
      emit_modal_close(prev);
      Gpui::reset_scroll_boxes();
-@@ -520,6 +707,7 @@ pub fn update_custom(
+@@ -520,6 +723,7 @@ pub fn update_custom(
      size: Option<&str>,
      body: Option<Value>,
      footer: Option<Vec<Value>>,
@@ -831,7 +842,7 @@ index 45c44c9..0878c8b 100644
  ) -> bool {
      let mut guard = ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner());
      let Some(active) = guard.as_mut() else {
-@@ -543,6 +731,9 @@ pub fn update_custom(
+@@ -543,6 +747,9 @@ pub fn update_custom(
      if let Some(f) = footer {
          active.footer = f;
      }
@@ -841,7 +852,7 @@ index 45c44c9..0878c8b 100644
      let next_title = active.title.clone();
      let next_size = active.size;
      drop(guard);
-@@ -620,6 +811,7 @@ pub fn open_scrollable_alert(title: String, message: String) -> bool {
+@@ -620,6 +827,7 @@ pub fn open_scrollable_alert(title: String, message: String) -> bool {
              size: MODAL_SIZE_LG,
              body,
              footer,
@@ -849,7 +860,7 @@ index 45c44c9..0878c8b 100644
          });
      emit_modal_close(prev);
      Gpui::reset_scroll_boxes();
-@@ -676,6 +868,7 @@ pub fn open_scrollable_confirm(id: u64, owner: String, title: String, message: S
+@@ -676,6 +884,7 @@ pub fn open_scrollable_confirm(id: u64, owner: String, title: String, message: S
              size: MODAL_SIZE_LG,
              body,
              footer,
@@ -857,7 +868,7 @@ index 45c44c9..0878c8b 100644
          });
      emit_modal_close(prev);
      Gpui::reset_scroll_boxes();
-@@ -693,28 +886,177 @@ pub fn on_closed() {
+@@ -693,28 +902,177 @@ pub fn on_closed() {
      emit_modal_close(closed);
  }
  
@@ -943,7 +954,10 @@ index 45c44c9..0878c8b 100644
 +    let value = parse(&tokens, &mut at, 0)?;
 +    (at == tokens.len() && value.is_finite()).then_some(value)
 +}
-+
+ 
+-    div = g.style(div, |style| {
+-        if let Some(w) = node["width"].as_f64().filter(|&v| v > 0.0) {
+-            style.px::<1>(style.layout.size, w as f32);
 +fn length_bits(value: &Value) -> Option<u64> {
 +    if let Some(number) = value.as_f64() {
 +        return number.is_finite().then(|| u64::from((number as f32).to_bits()) << 32);
@@ -984,10 +998,7 @@ index 45c44c9..0878c8b 100644
 +    }
 +    Some(f32::from_bits((bits >> 32) as u32))
 +}
- 
--    div = g.style(div, |style| {
--        if let Some(w) = node["width"].as_f64().filter(|&v| v > 0.0) {
--            style.px::<1>(style.layout.size, w as f32);
++
 +fn positive_length_bits(value: &Value) -> Option<u64> {
 +    if let Some(number) = value.as_f64() {
 +        return (number.is_finite() && number > 0.0)
@@ -998,7 +1009,7 @@ index 45c44c9..0878c8b 100644
 +
 +pub(crate) fn fit_square_size(node: &Value) -> Option<f32> {
 +    let fit = node.get("fitSquare")?.as_object()?;
-+    let [width, height] = Gpui::render_viewport()?;
++    let [width, height] = modal_viewport()?;
 +    let max = fit.get("max").and_then(Value::as_f64).unwrap_or(768.0) as f32;
 +    let margin_x = fit.get("marginX").and_then(Value::as_f64).unwrap_or(0.0) as f32;
 +    let margin_y = fit.get("marginY").and_then(Value::as_f64).unwrap_or(0.0) as f32;
@@ -1014,33 +1025,33 @@ index 45c44c9..0878c8b 100644
 +        }
 +        if let Some(bits) = positive_length_bits(&node["height"]) {
 +            style.put(style.layout.size + 8, bits);
-         }
--        if let Some(h) = node["height"].as_f64().filter(|&v| v > 0.0) {
--            style.px::<1>(style.layout.size + 8, h as f32);
++        }
 +        if let Some(bits) = length_bits(&node["minWidth"]) {
 +            style.put(style.layout.min_size, bits);
          }
--        if let Some(mw) = node["minWidth"].as_f64().filter(|&v| v >= 0.0) {
--            style.px::<1>(style.layout.min_size, mw as f32);
+-        if let Some(h) = node["height"].as_f64().filter(|&v| v > 0.0) {
+-            style.px::<1>(style.layout.size + 8, h as f32);
 +        if let Some(bits) = length_bits(&node["minHeight"]) {
 +            style.put(style.layout.min_size + 8, bits);
          }
--        if let Some(mh) = node["minHeight"].as_f64().filter(|&v| v >= 0.0) {
--            style.px::<1>(style.layout.min_size + 8, mh as f32);
+-        if let Some(mw) = node["minWidth"].as_f64().filter(|&v| v >= 0.0) {
+-            style.px::<1>(style.layout.min_size, mw as f32);
 +        if let Some(bits) = positive_length_bits(&node["maxWidth"]) {
 +            style.put(style.layout.max_size, bits);
          }
--        if let Some(xw) = node["maxWidth"].as_f64().filter(|&v| v > 0.0) {
--            style.px::<1>(style.layout.max_size, xw as f32);
+-        if let Some(mh) = node["minHeight"].as_f64().filter(|&v| v >= 0.0) {
+-            style.px::<1>(style.layout.min_size + 8, mh as f32);
 +        if let Some(bits) = positive_length_bits(&node["maxHeight"]) {
 +            style.put(style.layout.max_size + 8, bits);
          }
--        if let Some(xh) = node["maxHeight"].as_f64().filter(|&v| v > 0.0) {
--            style.px::<1>(style.layout.max_size + 8, xh as f32);
+-        if let Some(xw) = node["maxWidth"].as_f64().filter(|&v| v > 0.0) {
+-            style.px::<1>(style.layout.max_size, xw as f32);
 +        if let Some(side) = fit_size {
 +            style.px::<1>(style.layout.size, side);
 +            style.px::<1>(style.layout.size + 8, side);
-+        }
+         }
+-        if let Some(xh) = node["maxHeight"].as_f64().filter(|&v| v > 0.0) {
+-            style.px::<1>(style.layout.max_size + 8, xh as f32);
 +        if node["absolute"].as_bool() == Some(true) || node["position"].as_str() == Some("absolute") {
 +            style.put(style.layout.position, 1u8);
 +        }
@@ -1051,7 +1062,7 @@ index 45c44c9..0878c8b 100644
          }
          if let Some(grow) = node["flexGrow"].as_f64() {
              style.flex_grow(grow as f32);
-@@ -739,6 +1081,11 @@ fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> Div {
+@@ -739,6 +1097,11 @@ fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> Div {
          if let Some(r) = node["radius"].as_f64() {
              style.px::<4>(style.layout.corner_radii, r as f32);
          }
@@ -1063,7 +1074,7 @@ index 45c44c9..0878c8b 100644
          if active {
              style.background(parse_color(node["activeBackground"].as_str(), ACTIVE_PILL));
          } else if let Some(bg) = node["background"].as_str() {
-@@ -750,20 +1097,21 @@ fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> Div {
+@@ -750,20 +1113,21 @@ fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> Div {
          let border_bottom = node["borderBottom"].as_bool() == Some(true);
          let border_left = node["borderLeft"].as_bool() == Some(true);
          if border_all || border_top || border_right || border_bottom || border_left {
@@ -1090,18 +1101,18 @@ index 45c44c9..0878c8b 100644
                  }
              }
              style.put(style.layout.border_color, 1u32);
-@@ -775,14 +1123,29 @@ fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> Div {
+@@ -775,14 +1139,29 @@ fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> Div {
          if node["overflowHidden"].as_bool() == Some(true) {
              style.put(style.layout.overflow, [2u8; 2]);
          }
 -    });
 +    })
 +}
-+
+ 
 +fn apply_box_style(g: &Gpui, div: Div, node: &Value) -> Div {
 +    style_box(g, div, node)
 +}
- 
++
 +/// Hover highlight and click listener go on after the children are attached:
 +/// Phoenix's `div_child` keeps the parent's interactivity only if the listener
 +/// belongs to the final Div that reaches GPUI.
@@ -1122,7 +1133,7 @@ index 45c44c9..0878c8b 100644
      div
  }
  
-@@ -858,7 +1221,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -858,7 +1237,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              for child in node["children"].as_array().into_iter().flatten() {
                  stack = g.child(stack, render_node(g, child, depth + 1));
              }
@@ -1131,7 +1142,7 @@ index 45c44c9..0878c8b 100644
          }
          "row" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
-@@ -888,14 +1251,25 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -888,14 +1267,25 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              for child in node["children"].as_array().into_iter().flatten() {
                  container = g.child(container, render_node(g, child, depth + 1));
              }
@@ -1159,7 +1170,7 @@ index 45c44c9..0878c8b 100644
              inner = g.style(inner, |style| {
                  if let Some(p) = node["padding"].as_f64() {
                      style.px::<4>(style.layout.padding, p as f32);
-@@ -918,9 +1292,14 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -918,9 +1308,14 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
                  height = Some(height.map_or(available, |h| h.min(available)));
              }
              let max_height = node["maxHeight"].as_f64().map(|v| v as f32);
@@ -1176,7 +1187,7 @@ index 45c44c9..0878c8b 100644
          }
          "tabs" => {
              let active_id = node["active"].as_str().unwrap_or_default();
-@@ -971,7 +1350,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -971,7 +1366,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              for child in node["children"].as_array().into_iter().flatten() {
                  container = g.child(container, render_node(g, child, depth + 1));
              }
@@ -1185,7 +1196,7 @@ index 45c44c9..0878c8b 100644
          }
          "divider" => {
              if node["vertical"].as_bool() == Some(true) {
-@@ -1193,13 +1572,42 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1193,13 +1588,42 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              let src = node["src"].as_str().unwrap_or_default();
              let size = node["size"].as_f64().unwrap_or(48.0) as f32;
              let radius = node["radius"].as_f64().unwrap_or(8.0) as f32;
@@ -1235,7 +1246,7 @@ index 45c44c9..0878c8b 100644
              }
          }
          "code" => {
-@@ -1329,7 +1737,8 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1329,7 +1753,8 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              let Some(place) = button_place(PlaceKind::Button, name, action) else {
                  return g.div();
              };
@@ -1245,7 +1256,7 @@ index 45c44c9..0878c8b 100644
              let variant = parse_variant(node["variant"].as_str());
              let size = match node["size"].as_str() {
                  Some("small") => SMALL,
-@@ -1341,18 +1750,170 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1341,18 +1766,173 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
                  let (_, _, bg) = Gpui::slot_icon_colors(node);
                  return g.slot_glyph_button_owned(place, action, tooltip, image, box_size, 4.0, bg, on_modal_button);
              }
@@ -1370,7 +1381,7 @@ index 45c44c9..0878c8b 100644
 +    if !delta_x.is_finite() || !delta_y.is_finite() || !pointer_x.is_finite() || !pointer_y.is_finite() {
 +        return false;
 +    }
-+    let Some([width, height]) = (unsafe { Gpui::layout_viewport(window) }) else {
++    let Some([width, height]) = modal_viewport() else {
 +        return false;
 +    };
 +    let [max, margin_x, margin_y] = stage;
@@ -1406,6 +1417,9 @@ index 45c44c9..0878c8b 100644
 +}
 +
  fn render_active_modal(g: &Gpui, _title: &str) -> Div {
++    if let Some(viewport) = Gpui::render_viewport() {
++        *LAST_MODAL_VIEWPORT.lock().unwrap_or_else(|e| e.into_inner()) = Some(viewport);
++    }
      let snapshot = ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner()).clone();
      let Some(modal) = snapshot else {
          return g.div();
@@ -1417,7 +1431,7 @@ index 45c44c9..0878c8b 100644
      let min_width: Option<f32> = match modal.size {
          MODAL_SIZE_XL => Some(740.0),
          MODAL_SIZE_LG => Some(620.0),
-@@ -1566,7 +2127,7 @@ mod tests {
+@@ -1566,7 +2146,7 @@ mod tests {
          begin_render();
          let a = input_place("a", "save a").unwrap();
          super::super::gpui::remember_text_input(a);
@@ -1427,7 +1441,7 @@ index 45c44c9..0878c8b 100644
          assert_eq!(input_action(a), None);
      }
 diff --git a/crates/equicord-loader/src/components/settings/mod.rs b/crates/equicord-loader/src/components/settings/mod.rs
-index 1658e63..61332e6 100644
+index 1658e63..b0a1617 100644
 --- a/crates/equicord-loader/src/components/settings/mod.rs
 +++ b/crates/equicord-loader/src/components/settings/mod.rs
 @@ -134,7 +134,7 @@ pub fn apply_section_location() {
@@ -1446,7 +1460,7 @@ index 1658e63..61332e6 100644
 +    (
 +        "AvatarHistory",
 +        "DESKTOP_EQUICORD_AVATAR_HISTORY",
-+        "icons/Clock.svg",
++        "icons/Image.svg",
 +    ),
  ];
  const END_PAGE: u8 = FIRST_PAGE + PAGE_LABELS.len() as u8;
@@ -2036,7 +2050,7 @@ index 7347802..ea751cf 100644
      g: &Gpui,
      plugin_name: &'static str,
 diff --git a/crates/equicord-loader/src/patches/middle_click_tweaks.rs b/crates/equicord-loader/src/patches/middle_click_tweaks.rs
-index 9ba62fe..ce34c51 100644
+index 9ba62fe..e733194 100644
 --- a/crates/equicord-loader/src/patches/middle_click_tweaks.rs
 +++ b/crates/equicord-loader/src/patches/middle_click_tweaks.rs
 @@ -411,6 +411,22 @@ extern "Rust" fn dispatch_event_detour<const KEYBOARD_ONLY: bool>(
@@ -2052,11 +2066,11 @@ index 9ba62fe..ce34c51 100644
 +    }
 +    // Key input (Escape/arrows) while a plugin overlay modal is open on Linux.
 +    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-+    if kind == 7 && crate::components::plugin_modal::handle_key_event(event) {
++    if kind == 8 && crate::components::plugin_modal::handle_key_event(event) {
 +        return (false, true);
 +    }
 +    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-+    if matches!(kind, 10..=12) {
++    if matches!(kind, 10 | 11 | 13) {
 +        crate::components::plugin_modal::handle_pan_event(kind, event);
 +    }
      if matches!(kind, MOUSE_DOWN | MOUSE_UP | MOUSE_MOVE) {
