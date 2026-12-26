@@ -8,20 +8,6 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "@webpack/c
 
 import { AvatarRecord, history, subscribeHistory, useHistory } from "../../store";
 
-/** Minimum distance from the screen edge before a click navigates the lightbox. */
-const CLICK_ZONE_MARGIN = 180;
-
-/** Returns the previous/next direction for a blank stage-edge click, or 0 for
- *  the centre/backdrop areas. Kept pure so the backdrop can navigate and close
- *  from the same click instead of navigating on pointerdown and closing on click. */
-export function edgeNavigationAt(clientX: number, clientY: number, width: number, height: number): -1 | 0 | 1 {
-    if (clientY < height * 0.2 || clientY > height - 190) return 0;
-    const half = width / 2;
-    if (clientX < half - CLICK_ZONE_MARGIN) return -1;
-    if (clientX > half + CLICK_ZONE_MARGIN) return 1;
-    return 0;
-}
-
 export interface LightboxItem {
     userId: string;
     rec: AvatarRecord;
