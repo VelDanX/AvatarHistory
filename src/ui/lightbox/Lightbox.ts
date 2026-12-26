@@ -312,7 +312,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             label: "",
             icon: "icons/PencilSparkle.svg",
             tooltip: "Set as avatar",
-            color: "muted",
+            color: "brand",
             hoverColor: "#ffffff",
             boxSize: 44,
             iconSize: 24,
@@ -326,7 +326,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             label: "",
             icon: "icons/CloudDownload.svg",
             tooltip: hasLocalBlob(userId, rec) ? "Download (local copy)" : "Download",
-            color: hasLocalBlob(userId, rec) ? "positive" : "muted",
+            color: "positive",
             hoverColor: "#ffffff",
             boxSize: 44,
             iconSize: 24,
@@ -339,7 +339,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             label: "",
             icon: "icons/Copy.svg",
             tooltip: "Copy URL",
-            color: "muted",
+            color: "link",
             hoverColor: "#ffffff",
             boxSize: 44,
             iconSize: 24,
@@ -441,7 +441,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                             text: displayNameFor(userId, userId),
                             size: 13,
                             weight: 600,
-                            color: "text"
+                            color: "muted"
                         }
                     ]
                 },
