@@ -302,9 +302,9 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     escapeRef.current = onClose;
     const cropEscapeRef = useRef<(() => boolean) | null>(null);
     useEffect(() => pushEscapeHandler(() => {
-        // Let an open context menu consume Escape without closing the viewer.
-        if (document.querySelector(".vc-avh-lb-menu")) return true;
         if (cropEscapeRef.current?.()) return true;
+        // Let an open context menu consume Escape without closing the viewer.
+        if (document.querySelector(".vc-avh-lb-menu")) return false;
         escapeRef.current();
         return true;
     }), []);

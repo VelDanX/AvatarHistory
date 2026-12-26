@@ -67,9 +67,12 @@ function onEscapeCapture(e: KeyboardEvent): void {
         e.stopImmediatePropagation();
         return;
     }
+    // Any overlay owns the press: holding Escape must never cascade into the
+    // modals or pages underneath, even when an inner menu (not us) handles the
+    // first press and closes itself.
+    escapeHeld = true;
     const handler = escapeStack[escapeStack.length - 1];
     if (!handler?.()) return;
-    escapeHeld = true;
     e.preventDefault();
     e.stopImmediatePropagation();
 }

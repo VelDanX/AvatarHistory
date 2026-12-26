@@ -268,6 +268,9 @@ function GalleryContent({
                                                 toggle(key);
                                                 return;
                                             }
+                                            // The gallery is its own overlay root; close it so
+                                            // the viewer (lower z-index) is not left behind it.
+                                            if (modal && onClose) onClose();
                                             openAvatarGalleryLightbox(key);
                                         }}
                                     >
