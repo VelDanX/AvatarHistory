@@ -18,7 +18,7 @@ import type { AvatarRecord } from "../store";
 
 export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const PREVIEW_COUNT = 4;
-export const PREVIEW_THUMB_SIZE = 56;
+export const PREVIEW_THUMB_SIZE = 48;
 export const RAIL_THUMB_SIZE = 60;
 export const RAIL_SLOT_SIZE = 64;
 export const COPY_SIZE = 1024;
@@ -162,4 +162,11 @@ export function confirmResetHistory(): void {
 
 export function formatMb(bytes: number): string {
     return (bytes / (1024 * 1024)).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1);
+}
+
+export function formatBytes(bytes: number): string {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "";
+    if (bytes < 1024) return `${Math.round(bytes)} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes >= 100 * 1024 ? 0 : 1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
 }

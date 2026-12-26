@@ -55,7 +55,7 @@ export function renderTrackedOverview(): Equicord.UiNode {
             gap: 8,
             align: "center",
             children: [
-                { type: "text", text: "Tracked users", size: 15, weight: 600 },
+                { type: "text", text: "Tracked users", size: 15, weight: 600, color: "muted" },
                 { type: "badge", text: String(entries.length), color: "muted", bg: "#ffffff1a" }
             ]
         }
@@ -118,6 +118,7 @@ export function renderTrackedOverview(): Equicord.UiNode {
                                     text: entry.name,
                                     size: 13,
                                     weight: 500,
+                                    color: "muted",
                                     flexGrow: 1,
                                     width: "100%",
                                     overflowHidden: true

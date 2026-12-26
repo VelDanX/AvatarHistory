@@ -26,6 +26,9 @@ import { downloadAvatar } from "./lightbox/actions";
 let galleryModalHandle: Equicord.CustomModalHandle | null = null;
 let galleryLastActionAt = 0;
 let galleryConfirmingDelete = false;
+// The checkmark overlaps the tile's view area; GPUI delivers the same mouse-up
+// to both, so the action that arrives right after its twin is an echo.
+let galleryLastClick: { action: "toggle" | "view"; at: number } | null = null;
 
 function galleryStorageInfo(entries: GalleryEntry[]): {
     used: number;
@@ -205,7 +208,7 @@ function galleryHeaderNode(entries: GalleryEntry[], modal: boolean): Equicord.Ui
                 gap: 8,
                 align: "center",
                 children: [
-                    { type: "text", text: "Avatar gallery", size: modal ? 18 : 15, weight: modal ? 700 : 600 },
+                    { type: "text", text: "Avatar gallery", size: modal ? 18 : 15, weight: modal ? 700 : 600, color: "muted" },
                     { type: "badge", text: String(entries.length), color: "muted", bg: "#ffffff1a" }
                 ]
             },
@@ -430,11 +433,17 @@ export function handleGalleryAction(action: string): void {
         return;
     }
     if (action.startsWith("gallery-view:")) {
+        const now = Date.now();
+        if (galleryLastClick?.action === "toggle" && now - galleryLastClick.at < 250) return;
+        galleryLastClick = { action: "view", at: now };
         const key = action.slice("gallery-view:".length);
         openAvatarGalleryViewer(key);
         return;
     }
     if (action.startsWith("gallery-toggle:")) {
+        const now = Date.now();
+        if (galleryLastClick?.action === "view" && now - galleryLastClick.at < 250) return;
+        galleryLastClick = { action: "toggle", at: now };
         const key = action.slice("gallery-toggle:".length);
         if (gallerySelected.has(key)) gallerySelected.delete(key);
         else gallerySelected.add(key);

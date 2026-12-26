@@ -60,7 +60,7 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
                     { type: "icon", icon: "icons/ArrowSmallRight.svg", size: 14, color: "muted" }
                 ]
             },
-            { type: "row", width: "100%", gap: 8, wrap: true, children: thumbs }
+            { type: "row", width: "100%", gap: 6, children: thumbs }
         ]
     };
 }

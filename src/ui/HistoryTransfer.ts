@@ -61,7 +61,8 @@ export function renderTransfer(): Equicord.UiNode {
                     {
                         type: "text",
                         text: `History: ${stats.records} avatar${stats.records === 1 ? "" : "s"} for ${stats.users} user${stats.users === 1 ? "" : "s"}`,
-                        size: 12
+                        size: 12,
+                        color: "muted"
                     },
                     {
                         type: "text",

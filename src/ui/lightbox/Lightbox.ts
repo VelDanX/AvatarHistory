@@ -26,6 +26,7 @@ import {
     WHEEL_DOUBLE_CLICK_MS,
     clamp,
     displayNameFor,
+    formatBytes,
     formatDateTime,
     avatarUrlForOverview,
     copyText,
@@ -291,7 +292,13 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
         ? localBlobAssetPath(state.crop.localKey)
         : imageSrcFor(userId, rec, recordCdnSize(rec, COPY_SIZE));
     const stageUnavailable = !state.crop?.localKey && isImageUnavailable(userId, rec);
-    const dateMeta = `${formatDateTime(rec.timestamp)}${rec.width > 0 && rec.height > 0 ? ` · ${rec.width}×${rec.height}` : ""}`;
+    const metaParts = [
+        formatDateTime(rec.timestamp),
+        rec.width > 0 && rec.height > 0 ? `${rec.width}×${rec.height}` : "",
+        rec.format ? rec.format.toUpperCase() : "",
+        formatBytes(rec.size)
+    ].filter(Boolean);
+    const dateMeta = metaParts.join(" · ");
 
     const toolbarButtons: Equicord.UiNode[] = [
         {
@@ -893,6 +900,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             return;
         }
         if (key === "escape") {
+            if (state.setting) return;
             closeSelf();
             return;
         }
@@ -1013,7 +1021,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 // the drag-pan release echo as well.
                 if (Date.now() - lastActionAt < 350) return;
                 if (Date.now() - lastPanAt < 500) return;
-                if (state.crop) return;
+                if (state.crop || state.setting) return;
                 if (state.more || state.imageMenu || state.setMenu) {
                     state.more = false;
                     state.imageMenu = false;
