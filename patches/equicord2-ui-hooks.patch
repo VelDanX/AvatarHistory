@@ -1,5 +1,5 @@
 diff --git a/crates/equicord-loader/equicord.d.ts b/crates/equicord-loader/equicord.d.ts
-index e8bb3b4..6706a5a 100644
+index e8bb3b4..1bbccef 100644
 --- a/crates/equicord-loader/equicord.d.ts
 +++ b/crates/equicord-loader/equicord.d.ts
 @@ -128,12 +128,12 @@ declare namespace Equicord {
@@ -97,7 +97,16 @@ index e8bb3b4..6706a5a 100644
          close(): boolean;
      }
  
-@@ -1399,6 +1414,15 @@ declare const equicord: {
+@@ -1325,6 +1340,8 @@ declare const equicord: {
+     };
+     openSettingsTab(): boolean;
+     refreshSettingsTab(): void;
++    /** Shows or hides this plugin's settings tab at runtime. */
++    setSettingsTabVisible(visible: boolean): void;
+     iconNames(): string[];
+     definePlugin(plugin: Equicord.Plugin): void;
+     definePluginSettings<const D extends Equicord.Options>(def: D, checks?: Equicord.SettingsChecks<D>): Equicord.Settings<D>;
+@@ -1399,6 +1416,15 @@ declare const equicord: {
          set(key: string, value: Equicord.Json): void;
          delete(key: string): void;
      };
@@ -113,7 +122,7 @@ index e8bb3b4..6706a5a 100644
      /** Persistent file-backed key-value store matching Equicord's @api/DataStore. */
      readonly dataStore: Equicord.DataStoreHandle & {
          createStore(dbName: string, storeName: string): Equicord.DataStoreHandle;
-@@ -1446,6 +1470,15 @@ declare const equicord: {
+@@ -1446,6 +1472,15 @@ declare const equicord: {
          set(key: string, value: Equicord.Json): void;
          delete(key: string): void;
      };
@@ -129,7 +138,7 @@ index e8bb3b4..6706a5a 100644
      /** Rich notifications with persistent Notification Log. */
      readonly notifications: {
          show(data: string | Equicord.NotificationData): void;
-@@ -1542,6 +1575,8 @@ declare const equicord: {
+@@ -1542,6 +1577,8 @@ declare const equicord: {
                  size?: "sm" | "md" | "lg" | "xl";
                  body: Equicord.UiNode;
                  footer?: readonly Equicord.CustomModalFooterButton[];
@@ -138,7 +147,7 @@ index e8bb3b4..6706a5a 100644
                  onAction?: (action: string, value?: string) => void;
                  onClose?: () => void;
              }): Equicord.CustomModalHandle;
-@@ -1550,6 +1585,7 @@ declare const equicord: {
+@@ -1550,6 +1587,7 @@ declare const equicord: {
          list(slot?: string, target?: string): Equicord.UiExtensionEntry[];
          counts(): Record<string, number>;
          setHidden(slot: string, id: string, hidden: boolean, owner?: string): boolean;
@@ -147,7 +156,7 @@ index e8bb3b4..6706a5a 100644
      /** Global app notice banner queue (@api/Notices). */
      readonly notices: {
 diff --git a/crates/equicord-loader/src/bridge/engine.rs b/crates/equicord-loader/src/bridge/engine.rs
-index 8c90f7f..bc80f1c 100644
+index 8c90f7f..ab4b991 100644
 --- a/crates/equicord-loader/src/bridge/engine.rs
 +++ b/crates/equicord-loader/src/bridge/engine.rs
 @@ -156,6 +156,27 @@ fn storage_path(name: &str) -> PathBuf {
@@ -289,7 +298,22 @@ index 8c90f7f..bc80f1c 100644
      let state = shared.clone();
      host.set(
          "requestId",
-@@ -1305,6 +1430,14 @@ fn host<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>, name: &str) -> rquickjs::Resul
+@@ -897,6 +1022,14 @@ fn host<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>, name: &str) -> rquickjs::Resul
+                     let _ = crate::plugin_api::notifications::on_app(gpui::Gpui::notify_current_view);
+                     let _ = gpui::redraw_view();
+                 }
++                "visible" | "hidden" => {
++                    let visible = settings::tab_title(&owner).is_some();
++                    settings::set_tab(&owner, op == "visible");
++                    if visible != (op == "visible") {
++                        let _ = crate::plugin_api::notifications::on_app(gpui::Gpui::notify_current_view);
++                    }
++                    return true;
++                }
+                 _ => return false,
+             }
+             true
+@@ -1305,6 +1438,14 @@ fn host<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>, name: &str) -> rquickjs::Resul
              .to_string()
          })?,
      )?;
@@ -304,7 +328,7 @@ index 8c90f7f..bc80f1c 100644
      let owner = name.to_owned();
      host.set(
          "modalOp",
-@@ -1365,9 +1498,11 @@ fn host<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>, name: &str) -> rquickjs::Resul
+@@ -1365,9 +1506,11 @@ fn host<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>, name: &str) -> rquickjs::Resul
                      let size = payload["size"].as_str();
                      let body = payload["body"].clone();
                      let footer = payload["footer"].as_array().cloned().unwrap_or_default();
@@ -318,7 +342,7 @@ index 8c90f7f..bc80f1c 100644
                      #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
                      let opened = false;
                      json!({ "ok": true, "native": opened, "id": id })
-@@ -1378,8 +1513,11 @@ fn host<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>, name: &str) -> rquickjs::Resul
+@@ -1378,8 +1521,11 @@ fn host<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>, name: &str) -> rquickjs::Resul
                      let size = payload["size"].as_str();
                      let body = payload.get("body").cloned();
                      let footer = payload["footer"].as_array().cloned();
@@ -332,7 +356,7 @@ index 8c90f7f..bc80f1c 100644
                      let updated = false;
                      json!({ "ok": updated, "id": id })
 diff --git a/crates/equicord-loader/src/bridge/prelude.js b/crates/equicord-loader/src/bridge/prelude.js
-index 2873da9..08debc4 100644
+index 2873da9..de1dde0 100644
 --- a/crates/equicord-loader/src/bridge/prelude.js
 +++ b/crates/equicord-loader/src/bridge/prelude.js
 @@ -711,6 +711,33 @@
@@ -369,7 +393,15 @@ index 2873da9..08debc4 100644
      const OptionType = Object.freeze({
          STRING: "string", NUMBER: "number", BIGINT: "bigint", BOOLEAN: "boolean", SELECT: "select", SLIDER: "slider", CUSTOM: "custom", COMPONENT: "component",
      });
-@@ -1701,6 +1728,7 @@
+@@ -1686,6 +1713,7 @@
+         definePluginSettings,
+         openSettingsTab: () => host.settingsTab("open"),
+         refreshSettingsTab: () => host.settingsTab("refresh"),
++        setSettingsTabVisible: visible => host.settingsTab(visible ? "visible" : "hidden"),
+         iconNames: () => host.iconNames(),
+         Settings,
+         PlainSettings,
+@@ -1701,6 +1729,7 @@
          PluginManager,
          log,
          storage,
@@ -377,7 +409,7 @@ index 2873da9..08debc4 100644
          SurfaceClasses,
          stores,
          commands,
-@@ -2877,6 +2905,7 @@
+@@ -2877,6 +2906,7 @@
                                  size: o.size ? String(o.size) : "lg",
                                  body: o.body,
                                  footer: Array.isArray(o.footer) ? o.footer : [],
@@ -385,7 +417,7 @@ index 2873da9..08debc4 100644
                              })));
                              if (!res?.native) cleanup();
                              return Object.freeze({
-@@ -2889,6 +2918,7 @@
+@@ -2889,6 +2919,7 @@
                                          ...(next.size !== undefined ? { size: String(next.size) } : {}),
                                          ...(next.body !== undefined ? { body: next.body } : {}),
                                          ...(Array.isArray(next.footer) ? { footer: next.footer } : {}),
@@ -393,7 +425,7 @@ index 2873da9..08debc4 100644
                                      })));
                                      return Boolean(upd.ok);
                                  },
-@@ -2920,6 +2950,9 @@
+@@ -2920,6 +2951,9 @@
                      })));
                      return Boolean(res.ok);
                  },
@@ -596,7 +628,7 @@ index d165a9e..e0b3ce4 100644
                  let interactivity = content
                      .0
 diff --git a/crates/equicord-loader/src/components/plugin_modal.rs b/crates/equicord-loader/src/components/plugin_modal.rs
-index 45c44c9..e3be5f7 100644
+index 45c44c9..52619a2 100644
 --- a/crates/equicord-loader/src/components/plugin_modal.rs
 +++ b/crates/equicord-loader/src/components/plugin_modal.rs
 @@ -106,9 +106,9 @@ const SMALL: u8 = 1;
@@ -964,7 +996,10 @@ index 45c44c9..e3be5f7 100644
 +    let value = parse(&tokens, &mut at, 0)?;
 +    (at == tokens.len() && value.is_finite()).then_some(value)
 +}
-+
+ 
+-    div = g.style(div, |style| {
+-        if let Some(w) = node["width"].as_f64().filter(|&v| v > 0.0) {
+-            style.px::<1>(style.layout.size, w as f32);
 +fn length_bits(value: &Value) -> Option<u64> {
 +    if let Some(number) = value.as_f64() {
 +        return number.is_finite().then(|| u64::from((number as f32).to_bits()) << 32);
@@ -1005,10 +1040,7 @@ index 45c44c9..e3be5f7 100644
 +    }
 +    Some(f32::from_bits((bits >> 32) as u32))
 +}
- 
--    div = g.style(div, |style| {
--        if let Some(w) = node["width"].as_f64().filter(|&v| v > 0.0) {
--            style.px::<1>(style.layout.size, w as f32);
++
 +fn positive_length_bits(value: &Value) -> Option<u64> {
 +    if let Some(number) = value.as_f64() {
 +        return (number.is_finite() && number > 0.0)
@@ -1035,33 +1067,33 @@ index 45c44c9..e3be5f7 100644
 +        }
 +        if let Some(bits) = positive_length_bits(&node["height"]) {
 +            style.put(style.layout.size + 8, bits);
-         }
--        if let Some(h) = node["height"].as_f64().filter(|&v| v > 0.0) {
--            style.px::<1>(style.layout.size + 8, h as f32);
++        }
 +        if let Some(bits) = length_bits(&node["minWidth"]) {
 +            style.put(style.layout.min_size, bits);
          }
--        if let Some(mw) = node["minWidth"].as_f64().filter(|&v| v >= 0.0) {
--            style.px::<1>(style.layout.min_size, mw as f32);
+-        if let Some(h) = node["height"].as_f64().filter(|&v| v > 0.0) {
+-            style.px::<1>(style.layout.size + 8, h as f32);
 +        if let Some(bits) = length_bits(&node["minHeight"]) {
 +            style.put(style.layout.min_size + 8, bits);
          }
--        if let Some(mh) = node["minHeight"].as_f64().filter(|&v| v >= 0.0) {
--            style.px::<1>(style.layout.min_size + 8, mh as f32);
+-        if let Some(mw) = node["minWidth"].as_f64().filter(|&v| v >= 0.0) {
+-            style.px::<1>(style.layout.min_size, mw as f32);
 +        if let Some(bits) = positive_length_bits(&node["maxWidth"]) {
 +            style.put(style.layout.max_size, bits);
          }
--        if let Some(xw) = node["maxWidth"].as_f64().filter(|&v| v > 0.0) {
--            style.px::<1>(style.layout.max_size, xw as f32);
+-        if let Some(mh) = node["minHeight"].as_f64().filter(|&v| v >= 0.0) {
+-            style.px::<1>(style.layout.min_size + 8, mh as f32);
 +        if let Some(bits) = positive_length_bits(&node["maxHeight"]) {
 +            style.put(style.layout.max_size + 8, bits);
          }
--        if let Some(xh) = node["maxHeight"].as_f64().filter(|&v| v > 0.0) {
--            style.px::<1>(style.layout.max_size + 8, xh as f32);
+-        if let Some(xw) = node["maxWidth"].as_f64().filter(|&v| v > 0.0) {
+-            style.px::<1>(style.layout.max_size, xw as f32);
 +        if let Some(side) = fit_size {
 +            style.px::<1>(style.layout.size, side);
 +            style.px::<1>(style.layout.size + 8, side);
-+        }
+         }
+-        if let Some(xh) = node["maxHeight"].as_f64().filter(|&v| v > 0.0) {
+-            style.px::<1>(style.layout.max_size + 8, xh as f32);
 +        if node["absolute"].as_bool() == Some(true) || node["position"].as_str() == Some("absolute") {
 +            style.put(style.layout.position, 1u8);
 +        }
@@ -1268,7 +1300,7 @@ index 45c44c9..e3be5f7 100644
              let variant = parse_variant(node["variant"].as_str());
              let size = match node["size"].as_str() {
                  Some("small") => SMALL,
-@@ -1341,18 +1762,173 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1341,18 +1762,201 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
                  let (_, _, bg) = Gpui::slot_icon_colors(node);
                  return g.slot_glyph_button_owned(place, action, tooltip, image, box_size, 4.0, bg, on_modal_button);
              }
@@ -1331,8 +1363,10 @@ index 45c44c9..e3be5f7 100644
 +}
 +
 +/// Routes a platform key-down event to an open overlay modal. Returns true when consumed.
++static ESCAPE_HANDLED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
++
 +pub fn handle_key_event(event: *const u8) -> bool {
-+    if event.is_null() || !is_overlay_modal() {
++    if event.is_null() {
 +        return false;
 +    }
 +    // SAFETY: PlatformInput::KeyDown keeps its key String past the variant tag.
@@ -1354,7 +1388,33 @@ index 45c44c9..e3be5f7 100644
 +    };
 +    let Some(key) = key else { return false; };
 +    let key = key.to_ascii_lowercase();
-+    if !matches!(key.as_str(), "escape" | "left" | "right" | "arrowleft" | "arrowright") {
++    // SAFETY: the held flag sits at 0x40 on this PlatformInput layout (see middle_click_tweaks).
++    let repeat = unsafe { event.add(0x40).read() != 0 };
++    let overlay = is_overlay_modal();
++    if key == "escape" {
++        // A held Escape repeats after the first press closed our overlay; without
++        // consuming those repeats Phoenix cascades the close through every modal
++        // stacked underneath.
++        if repeat {
++            let recent = ESCAPE_HANDLED_AT
++                .lock()
++                .unwrap_or_else(|e| e.into_inner())
++                .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(2));
++            if recent || overlay {
++                return true;
++            }
++        }
++        if !overlay {
++            return false;
++        }
++        *ESCAPE_HANDLED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
++        dispatch_modal_action_value("key", Some(&key));
++        return true;
++    }
++    if !overlay {
++        return false;
++    }
++    if !matches!(key.as_str(), "left" | "right" | "arrowleft" | "arrowright") {
 +        return false;
 +    }
 +    dispatch_modal_action_value("key", Some(&key));
@@ -1443,7 +1503,7 @@ index 45c44c9..e3be5f7 100644
      let min_width: Option<f32> = match modal.size {
          MODAL_SIZE_XL => Some(740.0),
          MODAL_SIZE_LG => Some(620.0),
-@@ -1566,7 +2142,7 @@ mod tests {
+@@ -1566,7 +2170,7 @@ mod tests {
          begin_render();
          let a = input_place("a", "save a").unwrap();
          super::super::gpui::remember_text_input(a);

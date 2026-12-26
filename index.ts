@@ -46,9 +46,17 @@ export default definePlugin({
 
     start() {
         startAvatarHistory();
+        try {
+            (globalThis as any).equicord?.setSettingsTabVisible?.(!settings.store.hideSettingsTab);
+        } catch (e) {
+            log.warn("Could not update settings tab visibility", e);
+        }
         addProfileSection("avatarHistory", renderProfileSection, 10);
         registerContextMenus(cleanups);
         cleanups.push(addGatewayListener("equicord:keydown", (data: any) => {
+            // A held key repeats; acting on repeats cascades Escape through
+            // every modal underneath once the first one has closed.
+            if (data?.repeat) return;
             if (typeof data?.key === "string") handleLightboxKey(data.key);
         }));
         log.info("AvatarHistory started");
