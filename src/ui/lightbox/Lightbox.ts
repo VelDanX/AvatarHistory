@@ -312,7 +312,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             label: "",
             icon: "icons/PencilSparkle.svg",
             tooltip: "Set as avatar",
-            color: "brand",
+            color: "muted",
             hoverColor: "#ffffff",
             boxSize: 44,
             iconSize: 24,
