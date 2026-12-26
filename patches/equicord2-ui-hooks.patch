@@ -496,7 +496,7 @@ index a013962..ab7dea1 100644
          // SAFETY: `new`'s contract keeps the box live on this thread.
          unsafe { self.0.add(STRONG).cast::<usize>().read() }
 diff --git a/crates/equicord-loader/src/components/gpui/widgets.rs b/crates/equicord-loader/src/components/gpui/widgets.rs
-index d165a9e..a3f3778 100644
+index d165a9e..e0b3ce4 100644
 --- a/crates/equicord-loader/src/components/gpui/widgets.rs
 +++ b/crates/equicord-loader/src/components/gpui/widgets.rs
 @@ -1291,6 +1291,61 @@ impl Gpui {
@@ -570,7 +570,7 @@ index d165a9e..a3f3778 100644
          });
          let (Some(&(_, _, _, Some(field), _)), Some(&(_, interactivity_off))) = (HOVER.get(), OVERLAY.get()) else {
              return content;
-@@ -1323,7 +1378,7 @@ impl Gpui {
+@@ -1323,10 +1378,14 @@ impl Gpui {
              let rc = *map.entry(id).or_insert_with(|| {
                  let allocate: extern "C" fn(usize, usize) -> *mut usize = transmute(controls.builders.allocate);
                  let ptr = allocate(size_of::<[usize; 4]>(), align_of::<usize>());
@@ -579,6 +579,13 @@ index d165a9e..a3f3778 100644
                  ptr as usize
              }) as *mut usize;
              if !rc.is_null() {
++                if let Some(x) = initial_x {
++                    let mut offset = ScrollOffset::new(rc.cast());
++                    offset.set(x, 0.0);
++                }
+                 ScrollOffset::new(rc.cast()).retain();
+                 let interactivity = content
+                     .0
 diff --git a/crates/equicord-loader/src/components/plugin_modal.rs b/crates/equicord-loader/src/components/plugin_modal.rs
 index 45c44c9..34b5690 100644
 --- a/crates/equicord-loader/src/components/plugin_modal.rs
