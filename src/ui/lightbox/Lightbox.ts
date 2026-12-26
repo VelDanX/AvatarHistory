@@ -101,8 +101,6 @@ function stageConfig(hasNav: boolean): { max: number; marginX: number; marginY: 
     return { max: 768, marginX: hasNav ? 188 : 48, marginY: 300 };
 }
 
-const CROP_STAGE = { max: 360, marginX: 48, marginY: 300 };
-const CROP_FRAME_SIZE = 360;
 const CROP_MIN_SIZE = 0.15;
 
 
@@ -182,225 +180,87 @@ function confirmBar(
 }
 
 
-function buildCropOverlay(
-    rec: AvatarRecord,
-    imageUrl: string,
-    stageUnavailable: boolean,
-    crop: NonNullable<LightboxState["crop"]>
-): Equicord.UiNode {
-        const frame = CROP_FRAME_SIZE;
-        const cropX = Math.round(crop.x * frame);
-        const cropY = Math.round(crop.y * frame);
-        const cropSize = Math.max(1, Math.round(crop.size * frame));
-        const dimChildren: Equicord.UiNode[] = [];
-        if (cropY > 0) {
-            dimChildren.push({
-                type: "stack",
-                absolute: true,
-                left: 0,
-                top: 0,
-                width: frame,
-                height: cropY,
-                background: "#000000a6",
-                children: []
-            });
+function buildStageCropOverlay(crop: NonNullable<LightboxState["crop"]>): Equicord.UiNode {
+    const x = clamp(crop.x, 0, 1);
+    const y = clamp(crop.y, 0, 1);
+    const size = clamp(crop.size, CROP_MIN_SIZE, 1);
+    const pct = (value: number): string => `${(Math.max(0, Math.min(1, value)) * 100).toFixed(4)}%`;
+    const dim = "#000000a6";
+    const dims: Equicord.UiNode[] = [];
+    if (y > 0) {
+        dims.push({
+            type: "stack", absolute: true, top: 0, left: 0, width: "100%", height: pct(y),
+            background: dim, children: []
+        });
+    }
+    if (y + size < 1) {
+        dims.push({
+            type: "stack", absolute: true, top: pct(y + size), left: 0, width: "100%", height: pct(1 - y - size),
+            background: dim, children: []
+        });
+    }
+    if (x > 0) {
+        dims.push({
+            type: "stack", absolute: true, top: pct(y), left: 0, width: pct(x), height: pct(size),
+            background: dim, children: []
+        });
+    }
+    if (x + size < 1) {
+        dims.push({
+            type: "stack", absolute: true, top: pct(y), left: pct(x + size), width: pct(1 - x - size), height: pct(size),
+            background: dim, children: []
+        });
+    }
+    const grid: Equicord.UiNode[] = [1 / 3, 2 / 3].flatMap(f => ([
+        {
+            type: "stack", absolute: true, left: pct(f), top: 0, width: 1, height: "100%",
+            background: "#ffffff38", children: []
+        },
+        {
+            type: "stack", absolute: true, left: 0, top: pct(f), width: "100%", height: 1,
+            background: "#ffffff38", children: []
         }
-        const bottomY = cropY + cropSize;
-        if (bottomY < frame) {
-            dimChildren.push({
-                type: "stack",
-                absolute: true,
-                left: 0,
-                top: bottomY,
-                width: frame,
-                height: frame - bottomY,
-                background: "#000000a6",
-                children: []
-            });
-        }
-        if (cropX > 0) {
-            dimChildren.push({
-                type: "stack",
-                absolute: true,
-                left: 0,
-                top: cropY,
-                width: cropX,
-                height: cropSize,
-                background: "#000000a6",
-                children: []
-            });
-        }
-        if (bottomY < frame || cropX + cropSize < frame) {
-            const rightWidth = frame - (cropX + cropSize);
-            if (rightWidth > 0) {
-                dimChildren.push({
-                    type: "stack",
-                    absolute: true,
-                    left: cropX + cropSize,
-                    top: cropY,
-                    width: rightWidth,
-                    height: cropSize,
-                    background: "#000000a6",
-                    children: []
-                });
-            }
-        }
-        const cropStage: Equicord.UiNode = {
-            type: "stack",
-            width: frame,
-            height: frame,
-            radius: 16,
-            overflowHidden: true,
-            background: "#111214",
-            align: "center",
-            justify: "center",
-            children: [
-                stageUnavailable
-                    ? placeholderTile(rec, frame, 0)
-                    : {
-                        type: "image",
-                        src: imageUrl,
-                        size: frame,
-                        width: frame,
-                        height: frame,
-                        radius: 0
-                    },
-                ...dimChildren,
-                {
-                    type: "stack",
-                    absolute: true,
-                    left: cropX,
-                    top: cropY,
-                    width: cropSize,
-                    height: cropSize,
-                    radius: 6,
-                    border: true,
-                    borderWidth: 2,
-                    borderColor: "#ffffff",
-                    children: [
-                        ...([1 / 3, 2 / 3].flatMap(f => ([
-                            {
-                                type: "stack",
-                                absolute: true,
-                                left: Math.round(cropSize * f),
-                                top: 0,
-                                width: 1,
-                                height: cropSize,
-                                background: "#ffffff38",
-                                children: []
-                            },
-                            {
-                                type: "stack",
-                                absolute: true,
-                                left: 0,
-                                top: Math.round(cropSize * f),
-                                width: cropSize,
-                                height: 1,
-                                background: "#ffffff38",
-                                children: []
-                            }
-                        ] as Equicord.UiNode[]))),
-                        {
-                            type: "stack",
-                            absolute: true,
-                            right: 4,
-                            bottom: 4,
-                            width: 22,
-                            height: 22,
-                            radius: 11,
-                            border: true,
-                            borderWidth: 2,
-                            borderColor: "#111214",
-                            background: "#ffffff",
-                            align: "center",
-                            justify: "center",
-                            children: []
-                        }
-                    ]
-                }
-            ]
-        };
-        const cropControls: Equicord.UiNode = {
-            type: "row",
-            absolute: true,
-            left: 0,
-            right: 0,
-            bottom: 54,
-            justify: "center",
-            children: [
-                {
-                    type: "row",
-                    gap: 10,
-                    align: "center",
-                    children: [
-                        {
-                            type: "button",
-                            id: "avh-crop-cancel",
-                            label: "Cancel",
-                            variant: "secondary",
-                            action: "crop-cancel",
-                            disabled: crop.busy
-                        },
-                        {
-                            type: "button",
-                            id: "avh-crop-confirm",
-                            label: crop.busy ? "Setting…" : "Set avatar",
-                            variant: "primary",
-                            action: "crop-confirm",
-                            disabled: crop.busy
-                        }
-                    ]
-                }
-            ]
-        };
+    ] as Equicord.UiNode[]));
     return {
         type: "stack",
-        width: "100vw",
-        height: "100vh",
-        background: "#0b0c0e",
-        action: "noop",
-        hoverBackground: "#0b0c0e",
+        absolute: true,
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
         children: [
-
-                {
-                    type: "row",
-                    absolute: true,
-                    top: 20,
-                    left: 20,
-                    right: 20,
-                    justify: "between",
-                    align: "center",
-                    children: [
-                        {
-                            type: "row",
-                            gap: 10,
-                            align: "center",
-                            children: [
-                                { type: "text", text: "Set avatar", size: 20, weight: 700 },
-                                { type: "text", text: "Drag the square to move it, or the corner to resize.", size: 13, color: "muted" }
-                            ]
-                        },
-                        {
-                            type: "button",
-                            id: "avh-crop-head-cancel",
-                            label: "Cancel",
-                            variant: "secondary",
-                            action: "crop-cancel"
-                        }
-                    ]
-                },
-                {
-                    type: "row",
-                    absolute: true,
-                    top: 0,
-                    right: 0,
-                    bottom: 252,
-                    left: 0,
-                    align: "center",
-                    justify: "center",
-                    children: [cropStage]
-                },
-            cropControls
+            ...dims,
+            {
+                type: "stack",
+                absolute: true,
+                left: pct(x),
+                top: pct(y),
+                width: pct(size),
+                height: pct(size),
+                radius: 6,
+                border: true,
+                borderWidth: 2,
+                borderColor: "#ffffff",
+                children: [
+                    ...grid,
+                    {
+                        type: "stack",
+                        absolute: true,
+                        right: 4,
+                        bottom: 4,
+                        width: 22,
+                        height: 22,
+                        radius: 11,
+                        border: true,
+                        borderWidth: 2,
+                        borderColor: "#111214",
+                        background: "#ffffff",
+                        align: "center",
+                        justify: "center",
+                        children: []
+                    }
+                ]
+            }
         ]
     };
 }
@@ -431,17 +291,6 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
 
     const imageUrl = imageSrcFor(userId, rec, recordCdnSize(rec, COPY_SIZE));
     const stageUnavailable = isImageUnavailable(userId, rec);
-    if (state.crop) {
-        const crop = state.crop;
-        return {
-            type: "stack",
-            width: "100vw",
-            height: "100vh",
-            stage: CROP_STAGE,
-            ...(crop ? { crop: { x: crop.x, y: crop.y, size: crop.size } } : {}),
-            children: [buildCropOverlay(rec, imageUrl, stageUnavailable, crop)]
-        } as Equicord.UiNode;
-    }
     const dateMeta = `${formatDateTime(rec.timestamp)}${rec.width > 0 && rec.height > 0 ? ` · ${rec.width}×${rec.height}` : ""}`;
 
     const toolbarButtons: Equicord.UiNode[] = [
@@ -606,7 +455,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             align: "center",
             justify: "center",
             children: [
-                ...(hasNav ? [{
+                ...(hasNav && !state.crop ? [{
                     type: "button",
                     id: "avh-prev",
                     label: "",
@@ -639,12 +488,12 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                                 scale: state.zoom,
                                 panX: state.panX,
                                 panY: state.panY,
-                                action: "stage",
-                                rightAction: "image-menu"
-                            }
+                                ...(state.crop ? {} : { action: "stage", rightAction: "image-menu" })
+                            } as Equicord.UiNode,
+                        ...(state.crop ? [buildStageCropOverlay(state.crop)] : [])
                     ]
                 },
-                ...(hasNav ? [{
+                ...(hasNav && !state.crop ? [{
                     type: "button",
                     id: "avh-next",
                     label: "",
@@ -678,7 +527,27 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                     borderColor: "#ffffff1f",
                     background: "#0000009e",
                     action: "noop",
-                    children: toolbarButtons
+                    children: state.crop
+                        ? [
+                            { type: "text", text: "Drag the square to move it, or the corner to resize.", size: 13, color: "muted" },
+                            {
+                                type: "button",
+                                id: "avh-crop-cancel",
+                                label: "Cancel",
+                                variant: "secondary",
+                                action: "crop-cancel",
+                                disabled: state.crop.busy
+                            },
+                            {
+                                type: "button",
+                                id: "avh-crop-confirm",
+                                label: state.crop.busy ? "Setting…" : "Set avatar",
+                                variant: "primary",
+                                action: "crop-confirm",
+                                disabled: state.crop.busy
+                            }
+                        ] as Equicord.UiNode[]
+                        : toolbarButtons
                 }
             ]
         }
@@ -885,8 +754,9 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
         background: "#00000099",
         gap: 0,
         stage,
+        ...(state.crop ? { crop: { x: state.crop.x, y: state.crop.y, size: state.crop.size } } : {}),
         children
-    };
+    } as Equicord.UiNode;
 }
 
 let openHandle: Equicord.CustomModalHandle | null = null;
@@ -1162,13 +1032,14 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 return;
             }
             if (action === "prev" || action === "next") {
+                if (state.crop) return;
                 const resolved = currentResolved();
                 if (!resolved) return;
                 select(resolved.index + (action === "prev" ? -1 : 1), true);
                 return;
             }
             if (action.startsWith("select:")) {
-                if (state.confirm) return;
+                if (state.confirm || state.crop) return;
                 const index = Number(action.slice(7));
                 if (Number.isInteger(index)) select(index);
                 return;
@@ -1185,6 +1056,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             }
             if (action === "pan") {
                 lastPanAt = Date.now();
+                if (state.crop) return;
                 if (state.zoom <= ZOOM_MIN + 0.001) return;
                 const parts = String(value ?? "").split(",").map(Number);
                 const dx = parts[0], dy = parts[1];
@@ -1196,6 +1068,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 return;
             }
             if (action === "stage") {
+                if (state.crop) return;
                 if (Date.now() - lastPanAt < 350) return;
                 const now = Date.now();
                 if (now - lastStageClick <= WHEEL_DOUBLE_CLICK_MS) {
@@ -1279,6 +1152,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 state.confirm = null;
                 state.confirmKey = null;
                 state.more = false;
+                resetZoom();
                 state.crop = {
                     recKey: lightboxItemKey(item),
                     userId: item.userId,
