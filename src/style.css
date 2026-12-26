@@ -1287,28 +1287,28 @@
     inset: 0;
     pointer-events: none;
     background:
-        linear-gradient(to right, transparent calc(33.333% - 0.5px), rgb(255 255 255 / 22%) calc(33.333% - 0.5px), rgb(255 255 255 / 22%) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px)),
-        linear-gradient(to right, transparent calc(66.666% - 0.5px), rgb(255 255 255 / 22%) calc(66.666% - 0.5px), rgb(255 255 255 / 22%) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px)),
-        linear-gradient(to bottom, transparent calc(33.333% - 0.5px), rgb(255 255 255 / 22%) calc(33.333% - 0.5px), rgb(255 255 255 / 22%) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px)),
-        linear-gradient(to bottom, transparent calc(66.666% - 0.5px), rgb(255 255 255 / 22%) calc(66.666% - 0.5px), rgb(255 255 255 / 22%) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px));
+        linear-gradient(to right, transparent calc(33.333% - 0.5px), rgb(255 255 255 / 55%) calc(33.333% - 0.5px), rgb(255 255 255 / 55%) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px)),
+        linear-gradient(to right, transparent calc(66.666% - 0.5px), rgb(255 255 255 / 55%) calc(66.666% - 0.5px), rgb(255 255 255 / 55%) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px)),
+        linear-gradient(to bottom, transparent calc(33.333% - 0.5px), rgb(255 255 255 / 55%) calc(33.333% - 0.5px), rgb(255 255 255 / 55%) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px)),
+        linear-gradient(to bottom, transparent calc(66.666% - 0.5px), rgb(255 255 255 / 55%) calc(66.666% - 0.5px), rgb(255 255 255 / 55%) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px));
 }
 
+/* Invisible corner hit zones: resizing works from the corners without circles. */
 .vc-avh-crop-handle {
     position: absolute;
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    border: 2px solid #111214;
-    background: #fff;
-    box-shadow: 0 2px 8px rgb(0 0 0 / 45%);
+    width: 24px;
+    height: 24px;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
     touch-action: none;
     box-sizing: border-box;
 }
 
-.vc-avh-crop-handle.corner-nw { left: 2px; top: 2px; cursor: nwse-resize; }
-.vc-avh-crop-handle.corner-ne { right: 2px; top: 2px; cursor: nesw-resize; }
-.vc-avh-crop-handle.corner-sw { left: 2px; bottom: 2px; cursor: nesw-resize; }
-.vc-avh-crop-handle.corner-se { right: 2px; bottom: 2px; cursor: nwse-resize; }
+.vc-avh-crop-handle.corner-nw { left: 0; top: 0; cursor: nwse-resize; }
+.vc-avh-crop-handle.corner-ne { right: 0; top: 0; cursor: nesw-resize; }
+.vc-avh-crop-handle.corner-sw { left: 0; bottom: 0; cursor: nesw-resize; }
+.vc-avh-crop-handle.corner-se { right: 0; bottom: 0; cursor: nwse-resize; }
 
 .vc-avh-crop-actions {
     display: flex;
