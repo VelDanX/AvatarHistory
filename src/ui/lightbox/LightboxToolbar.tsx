@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { CloudDownloadIcon, CopyIcon, MainSettingsIcon, PencilSparkleIcon, TrashIcon } from "@components/Icons";
+import { CloudDownloadIcon, CopyIcon, ImageIcon, MainSettingsIcon, PencilSparkleIcon, TrashIcon } from "@components/Icons";
 import { classNameFactory } from "@utils/css";
 
 import { AvatarRecord } from "../../store";
@@ -15,6 +15,7 @@ const cl = classNameFactory("vc-avh-");
 export function LightboxToolbar({
     rec,
     onSet,
+    onPick,
     onDownload,
     onCopy,
     onDelete,
@@ -23,6 +24,7 @@ export function LightboxToolbar({
 }: {
     rec: AvatarRecord;
     onSet(): void;
+    onPick(): void;
     onDownload(): void;
     onCopy(): void;
     onDelete(): void;
@@ -31,6 +33,13 @@ export function LightboxToolbar({
 }) {
     return (
         <div className={cl("lb-toolbar")}>
+            <IconButton
+                tooltip="Choose image from computer"
+                className={cl("lb-btn")}
+                onClick={onPick}
+            >
+                <ImageIcon width={24} height={24} />
+            </IconButton>
             <IconButton
                 tooltip="Set as avatar"
                 className={cl("lb-btn")}

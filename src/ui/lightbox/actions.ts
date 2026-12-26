@@ -15,6 +15,7 @@ import {
     AvatarRecord,
     AvatarCropRect,
     avatarToDataUrl,
+    pickedImageToDataUrl,
     buildAvatarRecord,
     buildAvatarUrl,
     exportHistory,
@@ -87,6 +88,31 @@ export async function applyAvatar(userId: string, rec: AvatarRecord, crop?: Avat
         const dataUrl = await avatarToDataUrl(userId, rec, crop);
         if (!dataUrl) {
             showToast({ text: "Could not load the avatar image", variant: "critical" });
+            return false;
+        }
+        const res = await RestAPI.patch({ url: "/users/@me", body: { avatar: dataUrl } });
+        const self = (res as { body?: User; })?.body;
+        if (self?.id) FluxDispatcher.dispatch({ type: "CURRENT_USER_UPDATE", user: self });
+        showToast({ text: "Avatar updated", variant: "success" });
+        return true;
+    } catch (err) {
+        const e = err as { body?: { message?: string; }; };
+        const message = e?.body?.message;
+        if (/nitro|premium/i.test(message ?? "")) {
+            showToast({ text: "Animated avatars require Nitro", variant: "critical" });
+        } else {
+            showToast({ text: "Failed to set avatar", variant: "critical" });
+        }
+        return false;
+    }
+}
+
+/** Sets a locally picked image on the current user's profile, cropped to the chosen square. */
+export async function applyPickedAvatar(file: File, crop?: AvatarCropRect): Promise<boolean> {
+    try {
+        const dataUrl = await pickedImageToDataUrl(file, crop);
+        if (!dataUrl) {
+            showToast({ text: "Could not load the selected image", variant: "critical" });
             return false;
         }
         const res = await RestAPI.patch({ url: "/users/@me", body: { avatar: dataUrl } });

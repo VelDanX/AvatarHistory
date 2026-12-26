@@ -1295,26 +1295,20 @@
 
 .vc-avh-crop-handle {
     position: absolute;
-    right: 4px;
-    bottom: 4px;
     width: 22px;
     height: 22px;
     border-radius: 50%;
     border: 2px solid #111214;
     background: #fff;
     box-shadow: 0 2px 8px rgb(0 0 0 / 45%);
-    cursor: nwse-resize;
     touch-action: none;
+    box-sizing: border-box;
 }
 
-.vc-avh-crop-handle::after {
-    content: "";
-    position: absolute;
-    inset: 6px;
-    border-right: 2px solid #111214;
-    border-bottom: 2px solid #111214;
-    transform: rotate(-45deg);
-}
+.vc-avh-crop-handle.corner-nw { left: 2px; top: 2px; cursor: nwse-resize; }
+.vc-avh-crop-handle.corner-ne { right: 2px; top: 2px; cursor: nesw-resize; }
+.vc-avh-crop-handle.corner-sw { left: 2px; bottom: 2px; cursor: nesw-resize; }
+.vc-avh-crop-handle.corner-se { right: 2px; bottom: 2px; cursor: nwse-resize; }
 
 .vc-avh-crop-actions {
     display: flex;

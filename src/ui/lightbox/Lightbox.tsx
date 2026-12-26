@@ -6,6 +6,7 @@
 
 import { classNameFactory } from "@utils/css";
 import { copyWithToast } from "@utils/discord";
+import { chooseFile } from "@utils/web";
 import { RenderModalProps } from "@vencord/discord-types";
 import {
     moment,
@@ -30,14 +31,14 @@ import {
 } from "../../store";
 import { forgetAvatarEvidence } from "../../tracking";
 import { recordCdnSize, STAGE_SIZES, useAvatarImage } from "../useAvatarImage";
-import { applyAvatar, downloadAvatar, rememberCurrentAvatar } from "./actions";
+import { applyAvatar, applyPickedAvatar, downloadAvatar, rememberCurrentAvatar } from "./actions";
 import { AvatarCropSquare, CropRect } from "./AvatarCrop";
 import { AvatarRail } from "./AvatarRail";
 import { ConfirmBar } from "./ConfirmBar";
 import { openGearMenu } from "./gearMenu";
 import { openImageContextMenu } from "./imageMenu";
 import { LightboxToolbar } from "./LightboxToolbar";
-import { edgeNavigationAt, LightboxItem, LightboxSource, lightboxItemKey, useLightboxState } from "./useLightboxState";
+import { LightboxItem, LightboxSource, lightboxItemKey, useLightboxState } from "./useLightboxState";
 
 const cl = classNameFactory("vc-avh-");
 const SWIPE_THRESHOLD = 48;
@@ -329,6 +330,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
     const [deleteTarget, setDeleteTarget] = useState<LightboxItem | null>(null);
     const [confirmClear, setConfirmClear] = useState(false);
     const [cropTarget, setCropTarget] = useState<LightboxItem | null>(null);
+    const [localCrop, setLocalCrop] = useState<{ file: File; url: string; } | null>(null);
     const [crop, setCrop] = useState<CropRect>({ x: 0, y: 0, size: 1 });
     const [cropBusy, setCropBusy] = useState(false);
     /** Current stage zoom, mirrored up from StageImage; 1 is the fit size. */
@@ -349,9 +351,20 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
     useEffect(() => {
         setDeleteTarget(null);
         setCropTarget(null);
+        setLocalCrop(prev => {
+            if (prev) URL.revokeObjectURL(prev.url);
+            return null;
+        });
         setCropBusy(false);
         setCrop({ x: 0, y: 0, size: 1 });
     }, [userId, rec?.hash]);
+
+    // Release a picked file preview when the viewer closes.
+    const localCropRef = useRef<{ file: File; url: string; } | null>(null);
+    localCropRef.current = localCrop;
+    useEffect(() => () => {
+        if (localCropRef.current) URL.revokeObjectURL(localCropRef.current.url);
+    }, []);
 
     // Single source of truth for confirm actions, invoked ONLY from the buttons'
     // onClick. (These used to fire twice: a capture-phase window click listener
@@ -390,25 +403,59 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
         }
     };
 
+    const clearLocalCrop = (): void => {
+        setLocalCrop(prev => {
+            if (prev) URL.revokeObjectURL(prev.url);
+            return null;
+        });
+    };
+
+    const cropping = cropTarget !== null || localCrop !== null;
+
     const openCrop = (target: LightboxItem): void => {
         if (cropBusy) return;
+        clearLocalCrop();
         setCrop({ x: 0, y: 0, size: 1 });
         setCropBusy(false);
         setCropTarget(target);
     };
 
+    const openLocalCrop = async (): Promise<void> => {
+        if (cropBusy) return;
+        try {
+            const file = await chooseFile("image/png,image/jpeg,image/webp,image/gif");
+            if (!file) return;
+            setCropTarget(null);
+            setLocalCrop(prev => {
+                if (prev) URL.revokeObjectURL(prev.url);
+                return { file, url: URL.createObjectURL(file) };
+            });
+            setCrop({ x: 0, y: 0, size: 1 });
+            setCropBusy(false);
+        } catch {
+            showToast({ text: "Could not open the image picker", variant: "critical" });
+        }
+    };
+
     const cancelCrop = (): void => {
         if (cropBusy) return;
+        clearLocalCrop();
         setCropTarget(null);
         setCropBusy(false);
     };
 
     const confirmCrop = async (): Promise<void> => {
+        if (cropBusy) return;
         const target = cropTarget;
-        if (!target || cropBusy) return;
+        const local = localCrop;
+        if (!target && !local) return;
         setCropBusy(true);
         try {
-            if (await applyAvatar(target.userId, target.rec, crop)) {
+            const ok = local
+                ? await applyPickedAvatar(local.file, crop)
+                : await applyAvatar(target!.userId, target!.rec, crop);
+            if (ok) {
+                clearLocalCrop();
                 setCropTarget(null);
                 setCrop({ x: 0, y: 0, size: 1 });
             }
@@ -418,7 +465,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
     };
 
     useEffect(() => {
-        if (!cropTarget) return;
+        if (!cropping) return;
         const onKeyDown = (e: KeyboardEvent): void => {
             if (e.key === "Escape") {
                 e.preventDefault();
@@ -431,7 +478,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
         };
         window.addEventListener("keydown", onKeyDown, true);
         return () => window.removeEventListener("keydown", onKeyDown, true);
-    }, [cropTarget, cropBusy]);
+    }, [cropping, cropBusy]);
 
     if (!rec) return null;
 
@@ -489,11 +536,9 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
             className={cl("lightbox-backdrop", confirming && "confirming")}
             onMouseDown={() => keySinkRef.current?.focus()}
             onClick={e => {
-                if (cropTarget) return;
+                if (cropping) return;
                 if (e.target === e.currentTarget) {
-                    const direction = edgeNavigationAt(e.clientX, e.clientY, window.innerWidth, window.innerHeight);
-                    if (direction && recCount > 1) go(direction);
-                    else onClose();
+                    onClose();
                     return;
                 }
                 const el = e.target as HTMLElement;
@@ -501,7 +546,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
                 if (nav) go(nav.dataset.nav === "prev" ? -1 : 1);
             }}
             onTouchStart={e => {
-                if (cropTarget) {
+                if (cropping) {
                     touchX.current = null;
                     return;
                 }
@@ -552,28 +597,44 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
             </div>
 
             <div className={cl("lb-stage", recCount > 1 && "has-nav")}>
-                {recCount > 1 && !cropTarget && <NavButton dir="left" onClick={() => go(-1)} />}
+                {recCount > 1 && !cropping && <NavButton dir="left" onClick={() => go(-1)} />}
 
-                <StageImage
-                    key={`${userId}:${rec.hash}`}
-                    userId={userId}
-                    rec={rec}
-                    onContextMenu={e => {
-                        if (!cropTarget) openImageContextMenu(e, imageMenuDeps);
-                    }}
-                    onZoomChange={onZoomChange}
-                    onSourceChange={onStageSourceChange}
-                    crop={cropTarget ? crop : undefined}
-                    onCropChange={setCrop}
-                    cropDisabled={cropBusy}
-                />
+                {localCrop ? (
+                    <div className={cl("lb-frame")}>
+                        <img
+                            className={cl("lb-img")}
+                            src={localCrop.url}
+                            alt={localCrop.file.name}
+                            draggable={false}
+                        />
+                        <AvatarCropSquare
+                            crop={crop}
+                            onChange={setCrop}
+                            disabled={cropBusy}
+                        />
+                    </div>
+                ) : (
+                    <StageImage
+                        key={`${userId}:${rec.hash}`}
+                        userId={userId}
+                        rec={rec}
+                        onContextMenu={e => {
+                            if (!cropping) openImageContextMenu(e, imageMenuDeps);
+                        }}
+                        onZoomChange={onZoomChange}
+                        onSourceChange={onStageSourceChange}
+                        crop={cropTarget ? crop : undefined}
+                        onCropChange={setCrop}
+                        cropDisabled={cropBusy}
+                    />
+                )}
 
-                {recCount > 1 && !cropTarget && <NavButton dir="right" onClick={() => go(1)} />}
+                {recCount > 1 && !cropping && <NavButton dir="right" onClick={() => go(1)} />}
             </div>
 
-            {cropTarget ? (
+            {cropping ? (
                 <div className={cl("lb-toolbar", "lb-toolbar-crop")}>
-                    <span className={cl("lb-crop-hint")}>Drag the square to move it, or the corner to resize.</span>
+                    <span className={cl("lb-crop-hint")}>Drag the square to move it, or a corner to resize.</span>
                     <button type="button" className={cl("crop-btn")} onClick={cancelCrop} disabled={cropBusy}>
                         Cancel
                     </button>
@@ -590,6 +651,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
                 <LightboxToolbar
                     rec={rec}
                     onSet={() => openCrop({ userId, rec })}
+                    onPick={() => void openLocalCrop()}
                     onDownload={handleDownload}
                     onCopy={handleCopy}
                     onDelete={() => setDeleteTarget({ userId, rec })}
@@ -622,7 +684,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
                 onSelect={setIndex}
                 railRef={railRef}
                 registerActiveRef={registerActiveRef}
-                interactive={!confirming && !cropTarget}
+                interactive={!confirming && !cropping}
             />
         </div>
     );

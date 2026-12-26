@@ -523,6 +523,18 @@ function normalizeCrop(crop?: AvatarCropRect): AvatarCropRect | null {
     return { x, y, size };
 }
 
+/** Crops a user-picked local image (File) to a square PNG for /users/@me. */
+export async function pickedImageToDataUrl(file: File, crop?: AvatarCropRect): Promise<string | null> {
+    if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|gif)$/i.test(file.name)) return null;
+    const normalized = normalizeCrop(crop);
+    if (normalized && !(normalized.x === 0 && normalized.y === 0 && normalized.size === 1)) {
+        return blobToCroppedPngDataUrl(file, normalized);
+    }
+    const type = file.type.toLowerCase();
+    if (type === "image/webp") return blobToPngDataUrl(file);
+    return blobToDataUrl(file);
+}
+
 export async function avatarToDataUrl(userId: string, rec: AvatarRecord, crop?: AvatarCropRect): Promise<string | null> {
     // fetchAvatarBlob already walks every path, size and format candidate; a
     // second walk here would only repeat the same dead requests.
@@ -560,8 +572,13 @@ function blobToCroppedPngDataUrl(blob: Blob, crop: AvatarCropRect): Promise<stri
             resolve(result);
         }
         img.onload = () => {
+            const sw = Math.max(1, Math.round(img.naturalWidth * crop.size));
+            const sh = Math.max(1, Math.round(img.naturalHeight * crop.size));
+            const sx = Math.round(img.naturalWidth * crop.x);
+            const sy = Math.round(img.naturalHeight * crop.y);
             const canvas = document.createElement("canvas");
-            const out = 512;
+            // Keep the crop's own resolution (capped at 1024) instead of upscaling a tiny square.
+            const out = Math.min(1024, Math.max(1, Math.min(sw, sh)));
             canvas.width = out;
             canvas.height = out;
             const ctx = canvas.getContext("2d");
@@ -569,10 +586,6 @@ function blobToCroppedPngDataUrl(blob: Blob, crop: AvatarCropRect): Promise<stri
                 finish(null);
                 return;
             }
-            const sw = Math.max(1, Math.round(img.naturalWidth * crop.size));
-            const sh = Math.max(1, Math.round(img.naturalHeight * crop.size));
-            const sx = Math.round(img.naturalWidth * crop.x);
-            const sy = Math.round(img.naturalHeight * crop.y);
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = "high";
             ctx.drawImage(img, sx, sy, sw, sh, 0, 0, out, out);

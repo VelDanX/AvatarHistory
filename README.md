@@ -45,7 +45,7 @@ Equicord userplugin that passively records avatar changes and lets you browse th
 
 ![Image menu](docs/screenshots/image-menu.png)
 
-**Setting a saved avatar** — from the Lightbox you can apply any of your own stored avatars as your profile picture (toolbar button or image right-click menu; animated ones need Nitro). A confirmation asks first, the upload runs in place, and Discord confirms it with a green "Avatar updated" toast:
+**Setting a saved avatar** — from the Lightbox you can apply any of your own stored avatars as your profile picture (toolbar button or image right-click menu; animated ones need Nitro). The crop square moves by dragging and resizes from any of its four corners; use the "Choose image from computer" toolbar button to crop and apply a local image file instead. A confirmation asks first, the upload runs in place, and Discord confirms it with a green "Avatar updated" toast:
 
 ![Setting Avatar — confirm applying a stored avatar](docs/screenshots/set-avatar.jpg)
 ![Setting avatar — the upload runs in place](docs/screenshots/set-avatar-progress.jpg)

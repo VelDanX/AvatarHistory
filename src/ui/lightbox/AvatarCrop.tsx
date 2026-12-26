@@ -30,7 +30,7 @@ export function AvatarCropSquare({ crop, onChange, disabled = false }: {
 
     useEffect(() => () => cleanupRef.current?.(), []);
 
-    const startDrag = (e: React.PointerEvent, mode: "move" | "resize"): void => {
+    const startDrag = (e: React.PointerEvent, mode: "move" | "nw" | "ne" | "sw" | "se"): void => {
         if (disabled) return;
         e.preventDefault();
         e.stopPropagation();
@@ -43,6 +43,7 @@ export function AvatarCropSquare({ crop, onChange, disabled = false }: {
         const startX = e.clientX;
         const startY = e.clientY;
         const startCrop = crop;
+        const min = Math.min(MIN_CROP, 0.95);
 
         const onMove = (ev: PointerEvent): void => {
             if (ev.buttons === 0) {
@@ -57,12 +58,31 @@ export function AvatarCropSquare({ crop, onChange, disabled = false }: {
                     x: clamp(startCrop.x + dx, 0, 1 - startCrop.size),
                     y: clamp(startCrop.y + dy, 0, 1 - startCrop.size)
                 });
-            } else {
-                const maxSize = Math.min(1 - startCrop.x, 1 - startCrop.y);
+                return;
+            }
+            // Corner drags keep the opposite corner fixed.
+            if (mode === "se") {
+                const max = Math.min(1 - startCrop.x, 1 - startCrop.y);
                 onChange({
                     ...startCrop,
-                    size: clamp(startCrop.size + (dx + dy) / 2, Math.min(MIN_CROP, maxSize), maxSize)
+                    size: clamp(startCrop.size + (dx + dy) / 2, Math.min(min, max), max)
                 });
+            } else if (mode === "nw") {
+                const right = startCrop.x + startCrop.size;
+                const bottom = startCrop.y + startCrop.size;
+                const max = Math.min(right, bottom);
+                const size = clamp(startCrop.size - (dx + dy) / 2, Math.min(min, max), max);
+                onChange({ x: right - size, y: bottom - size, size });
+            } else if (mode === "ne") {
+                const bottom = startCrop.y + startCrop.size;
+                const max = Math.min(1 - startCrop.x, bottom);
+                const size = clamp(startCrop.size + (dx - dy) / 2, Math.min(min, max), max);
+                onChange({ ...startCrop, y: bottom - size, size });
+            } else {
+                const right = startCrop.x + startCrop.size;
+                const max = Math.min(right, 1 - startCrop.y);
+                const size = clamp(startCrop.size + (-dx + dy) / 2, Math.min(min, max), max);
+                onChange({ ...startCrop, x: right - size, size });
             }
         };
         const stop = (): void => {
@@ -90,12 +110,15 @@ export function AvatarCropSquare({ crop, onChange, disabled = false }: {
             onPointerDown={e => startDrag(e, "move")}
         >
             <div className={cl("crop-grids")} aria-hidden="true" />
-            <div
-                className={cl("crop-handle")}
-                aria-label="Resize crop square"
-                role="slider"
-                onPointerDown={e => startDrag(e, "resize")}
-            />
+            {(["nw", "ne", "sw", "se"] as const).map(corner => (
+                <div
+                    key={corner}
+                    className={cl("crop-handle", `corner-${corner}`)}
+                    aria-label={`Resize crop square (${corner})`}
+                    role="slider"
+                    onPointerDown={e => startDrag(e, corner)}
+                />
+            ))}
         </div>
     );
 }
