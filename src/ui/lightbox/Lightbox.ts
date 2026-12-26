@@ -876,6 +876,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         if (!handle) return;
         if (state.crop) {
             if (key === "escape") {
+                if (state.crop.busy) return;
                 if (state.crop.localKey) removeLocalBlob(state.crop.localKey);
                 state.crop = null;
                 refresh();

@@ -34,7 +34,8 @@ export default definePlugin({
     settings,
     settingsTab: {
         render: renderSettingsPage,
-        onAction: handleSettingsPageAction
+        onAction: handleSettingsPageAction,
+        visible: () => !settings.store.hideSettingsTab
     },
 
     gateway: {
@@ -46,11 +47,6 @@ export default definePlugin({
 
     start() {
         startAvatarHistory();
-        try {
-            (globalThis as any).equicord?.setSettingsTabVisible?.(!settings.store.hideSettingsTab);
-        } catch (e) {
-            log.warn("Could not update settings tab visibility", e);
-        }
         addProfileSection("avatarHistory", renderProfileSection, 10);
         registerContextMenus(cleanups);
         cleanups.push(addGatewayListener("equicord:keydown", (data: any) => {
