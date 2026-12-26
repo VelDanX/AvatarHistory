@@ -49,6 +49,22 @@ export function blobAssetPath(userId: string, rec: AvatarRecord): string {
     return `${ASSET_PREFIX}${blobKeyFor(userId, rec.hash, rec.format)}`;
 }
 
+/** Virtual asset path for a temporary local file written through host blobs. */
+export function localBlobAssetPath(key: string): string {
+    return `${ASSET_PREFIX}${key}`;
+}
+
+/** Writes raw bytes to plugin blob storage under a local key. */
+export function writeLocalBlob(key: string, bytes: Uint8Array): boolean {
+    const host = hostBlobs();
+    if (!host || !bytes.length) return false;
+    return host.write(key, bytesToBase64(bytes));
+}
+
+export function removeLocalBlob(key: string): void {
+    hostBlobs()?.remove(key);
+}
+
 export function hasLocalBlob(userId: string, rec: AvatarRecord): boolean {
     if (!rec.hasBlob) return false;
     const host = hostBlobs();

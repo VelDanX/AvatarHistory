@@ -8,7 +8,7 @@ import { RestAPI } from "@api/RestAPI";
 import { log } from "@utils/Logger";
 import { downloadToDownloads } from "@utils/native";
 
-import { blobKeyFor, ensureAvatarBlob, hasLocalBlob, isImageUnavailable, readBlobDataUrl } from "../../store";
+import { blobKeyFor, ensureAvatarBlob, hasLocalBlob, isImageUnavailable, readBlobDataUrl, removeLocalBlob } from "../../store";
 import { avatarUrlForRecord, buildAvatarUrlFallbacks, recordCdnSize } from "../../cdnUrl";
 import { bytesToDataUrl, fetchImageBytes } from "../../sync/image";
 import { settings } from "../../settings";
@@ -83,7 +83,10 @@ export async function applyCroppedAvatar(userId: string, rec: AvatarRecord, crop
         const side = Math.min(1, Math.max(0.05, crop.size));
         const x = Math.min(Math.max(0, crop.x), 1 - side);
         const y = Math.min(Math.max(0, crop.y), 1 - side);
-        const outSize = 512;
+        // Use the frame's own resolution instead of upscaling everything to 512.
+        const firstWidth = Number(frames[0]?.width) || 512;
+        const firstHeight = Number(frames[0]?.height) || 512;
+        const outSize = Math.min(1024, Math.max(1, Math.round(Math.min(firstWidth, firstHeight) * side)));
         const scaled = Math.round(outSize / side);
         const layers = [{
             image: frames[0],
@@ -135,6 +138,89 @@ export async function applyCroppedAvatar(userId: string, rec: AvatarRecord, crop
             toast("Animated avatars require Nitro", "critical");
         } else if (/not available on this platform|RestAPI is not available/i.test(message)) {
             toast("Setting avatar is not available on this platform", "warning");
+        } else {
+            toast("Failed to set avatar", "critical");
+        }
+        return false;
+    }
+}
+
+/** Applies a locally picked image (stored under a temporary blob key) with the chosen crop. */
+export async function applyLocalCroppedAvatar(key: string, name: string, crop: AvatarCropRect): Promise<boolean> {
+    try {
+        const host = (globalThis as any).equicord?.blobs;
+        const raw = host?.read?.(key);
+        const bytes = typeof raw === "string" && raw ? base64ToBytes(raw) : null;
+        if (!bytes?.length) {
+            toast("Could not read the selected image", "critical");
+            return false;
+        }
+        const lower = name.toLowerCase();
+        const format: "png" | "gif" | "webp" = lower.endsWith(".gif")
+            ? "gif"
+            : lower.endsWith(".webp") ? "webp" : "png";
+        const images = (globalThis as any).equicord?.images;
+        if (!images?.decode || !images?.canvas || !images?.encodePng) {
+            toast("Image editing is not available on this platform", "warning");
+            return false;
+        }
+        const frames: any[] = await images.decode(bytes);
+        if (!Array.isArray(frames) || !frames.length) {
+            toast("Could not decode the selected image", "critical");
+            return false;
+        }
+        const side = Math.min(1, Math.max(0.05, crop.size));
+        const x = Math.min(Math.max(0, crop.x), 1 - side);
+        const y = Math.min(Math.max(0, crop.y), 1 - side);
+        const firstWidth = Number(frames[0]?.width) || 512;
+        const firstHeight = Number(frames[0]?.height) || 512;
+        const outSize = Math.min(1024, Math.max(1, Math.round(Math.min(firstWidth, firstHeight) * side)));
+        const scaled = Math.round(outSize / side);
+        const cropFrame = async (frame: any): Promise<any> => {
+            const result = await images.canvas(outSize, outSize, [{
+                image: frame,
+                x: -Math.round(x * scaled),
+                y: -Math.round(y * scaled),
+                width: scaled,
+                height: scaled
+            }]);
+            if (typeof frame.delay === "number") result.delay = frame.delay;
+            return result;
+        };
+        // Animated files keep every frame; stills use one canvas.
+        let dataUrl: string;
+        if (frames.length > 1) {
+            const cropped: any[] = [];
+            for (const frame of frames) cropped.push(await cropFrame(frame));
+            dataUrl = bytesToDataUrl(await images.encodeGif(cropped), "gif");
+        } else {
+            const single = await images.canvas(outSize, outSize, [{
+                image: frames[0],
+                x: -Math.round(x * scaled),
+                y: -Math.round(y * scaled),
+                width: scaled,
+                height: scaled
+            }]);
+            dataUrl = bytesToDataUrl(await images.encodePng(single), "png");
+        }
+        const res: any = await RestAPI.patch({ url: "/users/@me", body: { avatar: dataUrl } });
+        const body = res?.body ?? res;
+        if (settings.store.trackSelf && body && typeof body.id === "string" && typeof body.avatar === "string") {
+            try {
+                await recordUserAvatar(body);
+            } catch (e) {
+                log.warn("Recording updated avatar failed", e);
+            }
+        }
+        removeLocalBlob(key);
+        toast("Avatar updated", "success");
+        return true;
+    } catch (err) {
+        log.warn("Setting local avatar failed", err);
+        const message = (err as { body?: { message?: string; }; message?: string; })?.body?.message
+            ?? (err instanceof Error ? err.message : "");
+        if (/nitro|premium/i.test(message)) {
+            toast("Animated avatars require Nitro", "critical");
         } else {
             toast("Failed to set avatar", "critical");
         }

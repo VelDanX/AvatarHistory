@@ -8,7 +8,7 @@ import { UserStore } from "@api/Stores";
 import { log } from "@utils/Logger";
 import { openModal } from "@utils/modal";
 
-import { blobAssetPath, ensureAvatarBlob, hasLocalBlob, isImageUnavailable, touchBlobPath } from "../../store";
+import { blobAssetPath, ensureAvatarBlob, hasLocalBlob, isImageUnavailable, localBlobAssetPath, removeLocalBlob, touchBlobPath, writeLocalBlob } from "../../store";
 import { getHistory, history, isTracked, removeRecord, clearUserHistory, setTracked, subscribeHistory } from "../../store";
 import { avatarUrlForRecord, recordCdnSize } from "../../cdnUrl";
 import { settings } from "../../settings";
@@ -34,7 +34,7 @@ import {
 } from "../common";
 import { placeholderStage, placeholderTile } from "../avatarPlaceholder";
 import { galleryEntries } from "../galleryStore";
-import { applyAvatar, applyCroppedAvatar, copyUrlForRecord, downloadAvatar } from "./actions";
+import { applyAvatar, applyCroppedAvatar, applyLocalCroppedAvatar, copyUrlForRecord, downloadAvatar } from "./actions";
 
 interface LightboxState {
     selectedKey: string | null;
@@ -56,6 +56,8 @@ interface LightboxState {
         y: number;
         size: number;
         busy: boolean;
+        localKey?: string;
+        localName?: string;
     } | null;
 }
 
@@ -243,14 +245,14 @@ function buildStageCropOverlay(crop: NonNullable<LightboxState["crop"]>): Equico
                 borderColor: "#ffffff",
                 children: [
                     ...grid,
-                    {
-                        type: "stack",
-                        absolute: true,
-                        right: 4,
-                        bottom: 4,
-                        width: 22,
-                        height: 22,
-                        radius: 11,
+                    ...([
+                        { type: "stack", absolute: true, top: 3, left: 3, width: 20, height: 20 },
+                        { type: "stack", absolute: true, top: 3, right: 3, width: 20, height: 20 },
+                        { type: "stack", absolute: true, bottom: 3, left: 3, width: 20, height: 20 },
+                        { type: "stack", absolute: true, bottom: 3, right: 3, width: 20, height: 20 }
+                    ] as Equicord.UiNode[]).map(handle => ({
+                        ...handle,
+                        radius: 10,
                         border: true,
                         borderWidth: 2,
                         borderColor: "#111214",
@@ -258,7 +260,7 @@ function buildStageCropOverlay(crop: NonNullable<LightboxState["crop"]>): Equico
                         align: "center",
                         justify: "center",
                         children: []
-                    }
+                    } as Equicord.UiNode))
                 ]
             }
         ]
@@ -289,11 +291,26 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             ? "Tracked automatically (friend)"
             : tracked ? "Stop tracking changes" : "Track avatar changes";
 
-    const imageUrl = imageSrcFor(userId, rec, recordCdnSize(rec, COPY_SIZE));
-    const stageUnavailable = isImageUnavailable(userId, rec);
+    const imageUrl = state.crop?.localKey
+        ? localBlobAssetPath(state.crop.localKey)
+        : imageSrcFor(userId, rec, recordCdnSize(rec, COPY_SIZE));
+    const stageUnavailable = !state.crop?.localKey && isImageUnavailable(userId, rec);
     const dateMeta = `${formatDateTime(rec.timestamp)}${rec.width > 0 && rec.height > 0 ? ` · ${rec.width}×${rec.height}` : ""}`;
 
     const toolbarButtons: Equicord.UiNode[] = [
+        {
+            type: "button",
+            id: "avh-pick-image",
+            label: "",
+            icon: "icons/Image.svg",
+            tooltip: "Choose image from computer",
+            color: "muted",
+            hoverColor: "#ffffff",
+            boxSize: 44,
+            iconSize: 24,
+            radius: 12,
+            action: "set-local"
+        },
         {
             type: "button",
             id: "avh-set",
@@ -529,7 +546,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                     action: "noop",
                     children: state.crop
                         ? [
-                            { type: "text", text: "Drag the square to move it, or the corner to resize.", size: 13, color: "muted" },
+                            { type: "text", text: "Drag the square to move it, or drag any corner to resize.", size: 13, color: "muted" },
                             {
                                 type: "button",
                                 id: "avh-crop-cancel",
@@ -563,8 +580,6 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                 : {
                     type: "image",
                     src: imageSrcFor(entry.userId, record, recordCdnSize(record, THUMB_REQUEST_SIZE)),
-                    width: RAIL_THUMB_SIZE,
-                    height: RAIL_THUMB_SIZE,
                     flexShrink: 0,
                     size: RAIL_THUMB_SIZE,
                     radius: 12
@@ -582,7 +597,6 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                 borderColor: "#ffffff",
                 align: "center",
                 justify: "center",
-                hoverBackground: "#ffffff12",
                 children: [
                     imageChild,
                     {
@@ -593,6 +607,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                         bottom: 0,
                         left: 0,
                         action: `select:${i}`,
+                        hoverBackground: "#00000000",
                         children: []
                     }
                 ]
@@ -805,6 +820,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
     const cleanup = (): void => {
         if (closed) return;
         closed = true;
+        if (state.crop?.localKey) removeLocalBlob(state.crop.localKey);
         railAnimToken++;
         if (railAnimTimer !== null) {
             clearTimeout(railAnimTimer);
@@ -838,6 +854,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         if (!handle) return;
         if (state.crop) {
             if (key === "escape") {
+                if (state.crop.localKey) removeLocalBlob(state.crop.localKey);
                 state.crop = null;
                 refresh();
             }
@@ -992,6 +1009,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             lastActionAt = Date.now();
             if (action === "crop-cancel") {
                 if (state.crop?.busy) return;
+                if (state.crop?.localKey) removeLocalBlob(state.crop.localKey);
                 state.crop = null;
                 refresh();
                 return;
@@ -1003,7 +1021,10 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 if (!item) return;
                 crop.busy = true;
                 refresh();
-                void applyCroppedAvatar(item.userId, item.rec, { x: crop.x, y: crop.y, size: crop.size }).then(ok => {
+                const pending = crop.localKey
+                    ? applyLocalCroppedAvatar(crop.localKey, crop.localName ?? "", { x: crop.x, y: crop.y, size: crop.size })
+                    : applyCroppedAvatar(item.userId, item.rec, { x: crop.x, y: crop.y, size: crop.size });
+                void pending.then(ok => {
                     if (!state.crop) return;
                     state.crop.busy = false;
                     if (ok) state.crop = null;
@@ -1011,18 +1032,39 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 });
                 return;
             }
-            if (action === "crop-move" || action === "crop-resize") {
+            if (action.startsWith("crop-move") || action.startsWith("crop-resize")) {
                 const crop = state.crop;
                 if (!crop || crop.busy) return;
                 const parts = String(value ?? "").split(",").map(Number);
                 const dx = parts[0], dy = parts[1];
                 if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+                const min = CROP_MIN_SIZE;
                 if (action === "crop-move") {
                     crop.x = clamp(crop.x + dx, 0, 1 - crop.size);
                     crop.y = clamp(crop.y + dy, 0, 1 - crop.size);
                 } else {
-                    const maxSize = Math.min(1 - crop.x, 1 - crop.y);
-                    crop.size = clamp(crop.size + (dx + dy) / 2, Math.min(CROP_MIN_SIZE, maxSize), maxSize);
+                    // Corner drags keep the opposite corner anchored.
+                    if (action.endsWith("-se")) {
+                        const max = Math.min(1 - crop.x, 1 - crop.y);
+                        crop.size = clamp(crop.size + (dx + dy) / 2, Math.min(min, max), max);
+                    } else if (action.endsWith("-nw")) {
+                        const right = crop.x + crop.size;
+                        const bottom = crop.y + crop.size;
+                        const max = Math.min(right, bottom);
+                        crop.size = clamp(crop.size - (dx + dy) / 2, Math.min(min, max), max);
+                        crop.x = right - crop.size;
+                        crop.y = bottom - crop.size;
+                    } else if (action.endsWith("-ne")) {
+                        const bottom = crop.y + crop.size;
+                        const max = Math.min(1 - crop.x, bottom);
+                        crop.size = clamp(crop.size + (dx - dy) / 2, Math.min(min, max), max);
+                        crop.y = bottom - crop.size;
+                    } else if (action.endsWith("-sw")) {
+                        const right = crop.x + crop.size;
+                        const max = Math.min(right, 1 - crop.y);
+                        crop.size = clamp(crop.size + (-dx + dy) / 2, Math.min(min, max), max);
+                        crop.x = right - crop.size;
+                    }
                 }
                 refresh();
                 return;
@@ -1140,6 +1182,57 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 state.confirmKey = null;
                 state.more = false;
                 refresh();
+                return;
+            }
+            if (action === "set-local") {
+                if (state.imageMenu || state.more) {
+                    state.imageMenu = false;
+                    state.more = false;
+                }
+                const picker = (globalThis as any).equicord?.files?.pickFiles;
+                if (typeof picker !== "function") {
+                    toast("File picking is not available on this platform", "warning");
+                    return;
+                }
+                void (async () => {
+                    try {
+                        const picked = await picker({ accept: ".png,.jpg,.jpeg,.webp,.gif", multiple: false });
+                        const file = picked?.[0];
+                        if (!file?.bytes?.length) return;
+                        const item = currentItem();
+                        if (!item) return;
+                        const name = String(file.name || "image.png");
+                        const match = /\.([a-z0-9]+)$/i.exec(name);
+                        const ext = (match?.[1] ?? "png").toLowerCase();
+                        if (!["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) {
+                            toast("Unsupported image format", "critical");
+                            return;
+                        }
+                        const key = `${item.userId}/local-${Date.now()}.${ext === "jpg" ? "jpeg" : ext}`;
+                        if (!writeLocalBlob(key, file.bytes)) {
+                            toast("Could not store the selected image", "critical");
+                            return;
+                        }
+                        state.confirm = null;
+                        state.confirmKey = null;
+                        state.more = false;
+                        resetZoom();
+                        state.crop = {
+                            recKey: `local:${key}`,
+                            userId: item.userId,
+                            x: 0,
+                            y: 0,
+                            size: 1,
+                            busy: false,
+                            localKey: key,
+                            localName: name
+                        };
+                        refresh();
+                    } catch (e) {
+                        log.warn("Picking an image failed", e);
+                        toast("Could not open the image picker", "critical");
+                    }
+                })();
                 return;
             }
             if (action === "set") {

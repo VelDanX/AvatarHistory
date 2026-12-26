@@ -138,12 +138,14 @@ patches/
 - Gallery tiles open the full-window viewer with a rail of saved avatars;
   selecting a tile is done with its checkbox for deletion (records and local
   copies are removed, and a later sighting records/re-caches the avatar again).
-  The active rail thumbnail is centred; clicking the blank stage edges navigates
-  to the previous/next record.
+  The active rail thumbnail is centred; navigation uses the previous/next
+  arrow buttons and the keyboard arrows only.
 - Set-avatar buttons are available for any saved avatar; they open a minimal
-  square crop selector (drag the square or its corner to choose the area) and
-  apply the cropped square through `equicord.images` + `PATCH /users/@me`
-  (animated avatars keep their frames when encoded as GIF).
+  square crop selector (drag the square or any of its four corners to resize)
+  and apply the cropped square through `equicord.images` + `PATCH /users/@me`
+  (animated avatars keep their frames when encoded as GIF). The toolbar also
+  has a "Choose image from computer" button: pick a local image file and crop it
+  in the same viewer at full source resolution.
 - Gallery tiles open the full-window viewer with a rail of the entire gallery;
   the info pill shows the owner's mini avatar and name next to the counter and
   zoom. Selected tiles can be downloaded in bulk or deleted together.
