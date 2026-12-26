@@ -45,6 +45,7 @@ interface LightboxState {
     confirm: "delete" | "clear" | "set" | null;
     confirmKey: string | null;
     more: boolean;
+    setMenu: boolean;
     imageMenu: boolean;
     setting: boolean;
     railToken: number;
@@ -295,19 +296,6 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
     const toolbarButtons: Equicord.UiNode[] = [
         {
             type: "button",
-            id: "avh-pick-image",
-            label: "",
-            icon: "icons/Image.svg",
-            tooltip: "Choose image from computer",
-            color: "muted",
-            hoverColor: "#ffffff",
-            boxSize: 44,
-            iconSize: 24,
-            radius: 12,
-            action: "set-local"
-        },
-        {
-            type: "button",
             id: "avh-set",
             label: "",
             icon: "icons/PencilSparkle.svg",
@@ -317,7 +305,8 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             boxSize: 44,
             iconSize: 24,
             radius: 12,
-            action: "set",
+            action: "set-menu",
+            active: state.setMenu,
             disabled: state.setting
         },
         {
@@ -632,7 +621,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             children: [
                 {
                     type: "scroll",
-                    id: `avh-rail-${state.railToken}`,
+                    id: "avh-rail",
                     horizontal: true,
                     width: "100vw",
                     height: 96,
@@ -683,9 +672,46 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
         });
     }
 
+    if (state.setMenu) {
+        children.push({
+            type: "row",
+            absolute: true,
+            left: 0,
+            right: 0,
+            bottom: 82,
+            justify: "center",
+            children: [
+                {
+                    type: "stack",
+                    width: 280,
+                    padding: 8,
+                    gap: 2,
+                    radius: 12,
+                    border: true,
+                    borderColor: "#ffffff1f",
+                    background: "#111214fa",
+                    action: "noop",
+                    children: [
+                        {
+                            type: "stack",
+                            paddingX: 8,
+                            paddingY: 4,
+                            children: [
+                                { type: "text", text: "SET AVATAR", size: 11, weight: 700, color: "muted" }
+                            ]
+                        },
+                        menuRow("Set this avatar", "set"),
+                        menuRow("Choose image from computer…", "set-local")
+                    ]
+                }
+            ]
+        });
+    }
+
     if (state.imageMenu) {
         const rows: Equicord.UiNode[] = [
             menuRow("Set as avatar", "set"),
+            menuRow("Choose image from computer…", "set-local"),
             menuRow("Download", "download"),
             menuRow("Copy URL", "copy"),
             menuRow("Delete", "delete", true)
@@ -797,6 +823,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         confirm: null,
         confirmKey: null,
         more: false,
+        setMenu: false,
         imageMenu: false,
         setting: false,
         railToken: 0,
@@ -855,10 +882,11 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             }
             return;
         }
-        if (state.more || state.imageMenu) {
+        if (state.more || state.imageMenu || state.setMenu) {
             if (key === "escape") {
                 state.more = false;
                 state.imageMenu = false;
+                state.setMenu = false;
                 refresh();
             }
             return;
@@ -959,6 +987,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         state.confirm = null;
         state.confirmKey = null;
         state.more = false;
+        state.setMenu = false;
         state.imageMenu = false;
         animateRail(-(next * (RAIL_SLOT_SIZE + 10)));
     };
@@ -984,9 +1013,10 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 if (Date.now() - lastActionAt < 350) return;
                 if (Date.now() - lastPanAt < 500) return;
                 if (state.crop) return;
-                if (state.more || state.imageMenu) {
+                if (state.more || state.imageMenu || state.setMenu) {
                     state.more = false;
                     state.imageMenu = false;
+                    state.setMenu = false;
                     refresh();
                     return;
                 }
@@ -1120,6 +1150,16 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             }
             if (action === "more") {
                 state.more = !state.more;
+                state.setMenu = false;
+                state.imageMenu = false;
+                state.confirm = null;
+                state.confirmKey = null;
+                refresh();
+                return;
+            }
+            if (action === "set-menu") {
+                state.setMenu = !state.setMenu;
+                state.more = false;
                 state.imageMenu = false;
                 state.confirm = null;
                 state.confirmKey = null;
@@ -1129,6 +1169,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             if (action === "image-menu") {
                 state.imageMenu = true;
                 state.more = false;
+                state.setMenu = false;
                 state.confirm = null;
                 state.confirmKey = null;
                 refresh();
@@ -1180,6 +1221,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 return;
             }
             if (action === "set-local") {
+                state.setMenu = false;
                 if (state.imageMenu || state.more) {
                     state.imageMenu = false;
                     state.more = false;
@@ -1231,6 +1273,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 return;
             }
             if (action === "set") {
+                state.setMenu = false;
                 if (state.imageMenu || state.more) {
                     state.imageMenu = false;
                     state.more = false;

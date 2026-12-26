@@ -162,7 +162,7 @@ function galleryTileNode(entry: GalleryEntry, viewable = false): Equicord.UiNode
         flexShrink: 0,
         radius: 12,
         overflowHidden: true,
-        background: "#00000040",
+        background: "#00000000",
         border: selected,
         borderWidth: selected ? 2 : 0,
         borderColor: GALLERY_BRAND,
