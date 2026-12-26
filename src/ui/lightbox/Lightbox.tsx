@@ -30,8 +30,8 @@ import {
 } from "../../store";
 import { forgetAvatarEvidence } from "../../tracking";
 import { recordCdnSize, STAGE_SIZES, useAvatarImage } from "../useAvatarImage";
-import { downloadAvatar, rememberCurrentAvatar } from "./actions";
-import { AvatarCropOverlay } from "./AvatarCrop";
+import { applyAvatar, downloadAvatar, rememberCurrentAvatar } from "./actions";
+import { AvatarCropSquare, CropRect } from "./AvatarCrop";
 import { AvatarRail } from "./AvatarRail";
 import { ConfirmBar } from "./ConfirmBar";
 import { openGearMenu } from "./gearMenu";
@@ -139,7 +139,7 @@ function NavButton({ dir, onClick }: { dir: "left" | "right"; onClick(): void; }
  *  reset); dragging pans. The image is magnified inside its frame and never
  *  leaves it. Every new scale is handed to `onZoomChange`, starting from the
  *  fit scale each remount brings. */
-function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange }: {
+function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange, crop, onCropChange, cropDisabled }: {
     userId: string;
     rec: AvatarRecord;
     onContextMenu(e: React.MouseEvent): void;
@@ -147,7 +147,11 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange }
     onZoomChange(scale: number): void;
     /** Reports the actual displayed source, including CDN fallback winners. */
     onSourceChange(hash: string, src: string): void;
+    crop?: CropRect;
+    onCropChange?(crop: CropRect): void;
+    cropDisabled?: boolean;
 }) {
+    const cropActive = crop != null;
     const { src, onLoad, onError } = useAvatarImage(userId, rec, STAGE_SIZES);
     const imgRef = useRef<HTMLImageElement | null>(null);
     const viewRef = useRef({ s: ZOOM_MIN, x: 0, y: 0 });
@@ -198,28 +202,38 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange }
         onZoomChange(ZOOM_MIN);
     }, [onZoomChange]);
 
+    // Cropping always works on the undimmed, unzoomed image.
+    useEffect(() => {
+        if (!cropActive) return;
+        drag.current = null;
+        setPanning(false);
+        applyView({ s: ZOOM_MIN, x: 0, y: 0 });
+    }, [cropActive, applyView]);
+
     // Native non-passive listener so zooming the wheel doesn't scroll the app.
     useEffect(() => {
         const el = imgRef.current;
         if (!el) return;
         const onWheel = (e: WheelEvent): void => {
             e.preventDefault();
+            if (cropActive) return;
             const step = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1;
             zoomAt(viewRef.current.s * Math.exp(-e.deltaY * step * 0.0015), e.clientX, e.clientY);
         };
         el.addEventListener("wheel", onWheel, { passive: false });
         return () => el.removeEventListener("wheel", onWheel);
-    }, [zoomAt]);
+    }, [zoomAt, cropActive]);
 
     const zoomed = view.s > ZOOM_MIN + 0.01;
 
     const onDoubleClick = (e: React.MouseEvent<HTMLImageElement>): void => {
+        if (cropActive) return;
         if (zoomed) applyView({ s: ZOOM_MIN, x: 0, y: 0 });
         else zoomAt(ZOOM_CLICK, e.clientX, e.clientY);
     };
 
     const onPointerDown = (e: React.PointerEvent<HTMLImageElement>): void => {
-        if (!zoomed) return;
+        if (cropActive || !zoomed) return;
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
         drag.current = { x: e.clientX, y: e.clientY, panX: viewRef.current.x, panY: viewRef.current.y };
@@ -264,6 +278,13 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange }
                 onError={onError}
                 onContextMenu={onContextMenu}
             />
+            {crop && (
+                <AvatarCropSquare
+                    crop={crop}
+                    onChange={next => onCropChange?.(next)}
+                    disabled={cropDisabled}
+                />
+            )}
         </div>
     );
 }
@@ -308,6 +329,8 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
     const [deleteTarget, setDeleteTarget] = useState<LightboxItem | null>(null);
     const [confirmClear, setConfirmClear] = useState(false);
     const [cropTarget, setCropTarget] = useState<LightboxItem | null>(null);
+    const [crop, setCrop] = useState<CropRect>({ x: 0, y: 0, size: 1 });
+    const [cropBusy, setCropBusy] = useState(false);
     /** Current stage zoom, mirrored up from StageImage; 1 is the fit size. */
     const [scale, setScale] = useState(ZOOM_MIN);
     const [stageSource, setStageSource] = useState<{ hash: string; url: string; } | null>(null);
@@ -326,6 +349,8 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
     useEffect(() => {
         setDeleteTarget(null);
         setCropTarget(null);
+        setCropBusy(false);
+        setCrop({ x: 0, y: 0, size: 1 });
     }, [userId, rec?.hash]);
 
     // Single source of truth for confirm actions, invoked ONLY from the buttons'
@@ -365,11 +390,54 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
         }
     };
 
+    const openCrop = (target: LightboxItem): void => {
+        if (cropBusy) return;
+        setCrop({ x: 0, y: 0, size: 1 });
+        setCropBusy(false);
+        setCropTarget(target);
+    };
+
+    const cancelCrop = (): void => {
+        if (cropBusy) return;
+        setCropTarget(null);
+        setCropBusy(false);
+    };
+
+    const confirmCrop = async (): Promise<void> => {
+        const target = cropTarget;
+        if (!target || cropBusy) return;
+        setCropBusy(true);
+        try {
+            if (await applyAvatar(target.userId, target.rec, crop)) {
+                setCropTarget(null);
+                setCrop({ x: 0, y: 0, size: 1 });
+            }
+        } finally {
+            setCropBusy(false);
+        }
+    };
+
+    useEffect(() => {
+        if (!cropTarget) return;
+        const onKeyDown = (e: KeyboardEvent): void => {
+            if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (!cropBusy) cancelCrop();
+            } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown, true);
+        return () => window.removeEventListener("keydown", onKeyDown, true);
+    }, [cropTarget, cropBusy]);
+
     if (!rec) return null;
 
     // While a confirm bar is open it owns the rail's slot, so the thumbnails
     // fade out instead of sitting behind it (see .vc-avh-confirming).
-    const confirming = deleteTarget != null || confirmClear || cropTarget != null;
+    const confirming = deleteTarget != null || confirmClear;
 
     const date = moment(rec.timestamp);
     // Preferred CDN URL used until StageImage reports its actual source (and
@@ -399,7 +467,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
     };
 
     const imageMenuDeps = {
-        onSet: () => setCropTarget({ userId, rec }),
+        onSet: () => openCrop({ userId, rec }),
         onDownload: handleDownload,
         onCopy: handleCopy,
         onDelete: () => setDeleteTarget({ userId, rec }),
@@ -421,6 +489,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
             className={cl("lightbox-backdrop", confirming && "confirming")}
             onMouseDown={() => keySinkRef.current?.focus()}
             onClick={e => {
+                if (cropTarget) return;
                 if (e.target === e.currentTarget) {
                     const direction = edgeNavigationAt(e.clientX, e.clientY, window.innerWidth, window.innerHeight);
                     if (direction && recCount > 1) go(direction);
@@ -432,6 +501,10 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
                 if (nav) go(nav.dataset.nav === "prev" ? -1 : 1);
             }}
             onTouchStart={e => {
+                if (cropTarget) {
+                    touchX.current = null;
+                    return;
+                }
                 const target = e.target as HTMLElement;
                 if (target.closest?.(
                     `.${cl("lb-rail")}, .${cl("lb-toolbar")}, .${cl("lb-confirm")}, `
@@ -479,29 +552,51 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
             </div>
 
             <div className={cl("lb-stage", recCount > 1 && "has-nav")}>
-                {recCount > 1 && <NavButton dir="left" onClick={() => go(-1)} />}
+                {recCount > 1 && !cropTarget && <NavButton dir="left" onClick={() => go(-1)} />}
 
                 <StageImage
                     key={`${userId}:${rec.hash}`}
                     userId={userId}
                     rec={rec}
-                    onContextMenu={e => openImageContextMenu(e, imageMenuDeps)}
+                    onContextMenu={e => {
+                        if (!cropTarget) openImageContextMenu(e, imageMenuDeps);
+                    }}
                     onZoomChange={onZoomChange}
                     onSourceChange={onStageSourceChange}
+                    crop={cropTarget ? crop : undefined}
+                    onCropChange={setCrop}
+                    cropDisabled={cropBusy}
                 />
 
-                {recCount > 1 && <NavButton dir="right" onClick={() => go(1)} />}
+                {recCount > 1 && !cropTarget && <NavButton dir="right" onClick={() => go(1)} />}
             </div>
 
-            <LightboxToolbar
-                rec={rec}
-                onSet={() => setCropTarget({ userId, rec })}
-                onDownload={handleDownload}
-                onCopy={handleCopy}
-                onDelete={() => setDeleteTarget({ userId, rec })}
-                onMoreClick={e => openGearMenu(e, gearMenuDeps)}
-                onMoreContextMenu={e => openGearMenu(e, gearMenuDeps)}
-            />
+            {cropTarget ? (
+                <div className={cl("lb-toolbar", "lb-toolbar-crop")}>
+                    <span className={cl("lb-crop-hint")}>Drag the square to move it, or the corner to resize.</span>
+                    <button type="button" className={cl("crop-btn")} onClick={cancelCrop} disabled={cropBusy}>
+                        Cancel
+                    </button>
+                    <button
+                        type="button"
+                        className={cl("crop-btn", "primary")}
+                        onClick={() => void confirmCrop()}
+                        disabled={cropBusy}
+                    >
+                        {cropBusy ? "Setting…" : "Set avatar"}
+                    </button>
+                </div>
+            ) : (
+                <LightboxToolbar
+                    rec={rec}
+                    onSet={() => openCrop({ userId, rec })}
+                    onDownload={handleDownload}
+                    onCopy={handleCopy}
+                    onDelete={() => setDeleteTarget({ userId, rec })}
+                    onMoreClick={e => openGearMenu(e, gearMenuDeps)}
+                    onMoreContextMenu={e => openGearMenu(e, gearMenuDeps)}
+                />
+            )}
 
             {deleteTarget && (
                 <ConfirmBar
@@ -527,16 +622,8 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
                 onSelect={setIndex}
                 railRef={railRef}
                 registerActiveRef={registerActiveRef}
-                interactive={!confirming}
+                interactive={!confirming && !cropTarget}
             />
-
-            {cropTarget && (
-                <AvatarCropOverlay
-                    userId={cropTarget.userId}
-                    rec={cropTarget.rec}
-                    onClose={() => setCropTarget(null)}
-                />
-            )}
         </div>
     );
 }

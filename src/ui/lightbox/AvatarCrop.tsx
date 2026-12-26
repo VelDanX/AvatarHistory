@@ -5,11 +5,7 @@
  */
 
 import { classNameFactory } from "@utils/css";
-import { useEffect, useRef, useState } from "@webpack/common";
-
-import { AvatarRecord } from "../../store";
-import { applyAvatar } from "./actions";
-import { STAGE_SIZES, useAvatarImage } from "../useAvatarImage";
+import { useEffect, useRef } from "@webpack/common";
 
 const cl = classNameFactory("vc-avh-");
 const MIN_CROP = 0.15;
@@ -18,147 +14,88 @@ function clamp(v: number, min: number, max: number): number {
     return Math.min(max, Math.max(min, v));
 }
 
-interface CropRect {
+export interface CropRect {
     x: number;
     y: number;
     size: number;
 }
 
-export function AvatarCropOverlay({ userId, rec, onClose }: {
-    userId: string;
-    rec: AvatarRecord;
-    onClose(): void;
+/** Movable/resizable crop square rendered over the lightbox stage frame. */
+export function AvatarCropSquare({ crop, onChange, disabled = false }: {
+    crop: CropRect;
+    onChange(next: CropRect): void;
+    disabled?: boolean;
 }) {
-    const { src, onLoad, onError } = useAvatarImage(userId, rec, STAGE_SIZES);
-    const [crop, setCrop] = useState<CropRect>({ x: 0, y: 0, size: 1 });
-    const [busy, setBusy] = useState(false);
-    const frameRef = useRef<HTMLDivElement | null>(null);
-    const stageRef = useRef<HTMLDivElement | null>(null);
-    const dragRef = useRef<{ mode: "move" | "resize"; startX: number; startY: number; crop: CropRect; } | null>(null);
+    const cleanupRef = useRef<(() => void) | null>(null);
 
-    useEffect(() => {
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key !== "Escape") return;
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            if (!busy) onClose();
-        };
-        window.addEventListener("keydown", onKeyDown, true);
-        return () => window.removeEventListener("keydown", onKeyDown, true);
-    }, [onClose, busy]);
+    useEffect(() => () => cleanupRef.current?.(), []);
 
-    const startDrag = (e: React.PointerEvent, mode: "move" | "resize") => {
-        if (busy) return;
+    const startDrag = (e: React.PointerEvent, mode: "move" | "resize"): void => {
+        if (disabled) return;
         e.preventDefault();
         e.stopPropagation();
-        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-        dragRef.current = { mode, startX: e.clientX, startY: e.clientY, crop };
-    };
-
-    const onPointerMove = (e: React.PointerEvent) => {
-        const drag = dragRef.current;
-        const frame = frameRef.current;
-        if (!drag || !frame) return;
-        if (e.buttons === 0) {
-            dragRef.current = null;
-            return;
-        }
+        const frame = (e.currentTarget as HTMLElement).closest(`.${cl("lb-frame")}`) as HTMLElement | null;
+        if (!frame) return;
         const rect = frame.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
-        const dx = (e.clientX - drag.startX) / rect.width;
-        const dy = (e.clientY - drag.startY) / rect.height;
-        if (drag.mode === "move") {
-            setCrop({
-                ...drag.crop,
-                x: clamp(drag.crop.x + dx, 0, 1 - drag.crop.size),
-                y: clamp(drag.crop.y + dy, 0, 1 - drag.crop.size)
-            });
-        } else {
-            const maxSize = Math.min(1 - drag.crop.x, 1 - drag.crop.y);
-            setCrop({
-                ...drag.crop,
-                size: clamp(drag.crop.size + (dx + dy) / 2, Math.min(MIN_CROP, maxSize), maxSize)
-            });
-        }
-    };
 
-    const stopDrag = () => {
-        dragRef.current = null;
-    };
+        cleanupRef.current?.();
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const startCrop = crop;
 
-    const handleConfirm = async (): Promise<void> => {
-        if (busy) return;
-        setBusy(true);
-        try {
-            const ok = await applyAvatar(userId, rec, crop);
-            if (ok) onClose();
-        } finally {
-            setBusy(false);
-        }
+        const onMove = (ev: PointerEvent): void => {
+            if (ev.buttons === 0) {
+                stop();
+                return;
+            }
+            const dx = (ev.clientX - startX) / rect.width;
+            const dy = (ev.clientY - startY) / rect.height;
+            if (mode === "move") {
+                onChange({
+                    ...startCrop,
+                    x: clamp(startCrop.x + dx, 0, 1 - startCrop.size),
+                    y: clamp(startCrop.y + dy, 0, 1 - startCrop.size)
+                });
+            } else {
+                const maxSize = Math.min(1 - startCrop.x, 1 - startCrop.y);
+                onChange({
+                    ...startCrop,
+                    size: clamp(startCrop.size + (dx + dy) / 2, Math.min(MIN_CROP, maxSize), maxSize)
+                });
+            }
+        };
+        const stop = (): void => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", stop);
+            window.removeEventListener("pointercancel", stop);
+            if (cleanupRef.current === stop) cleanupRef.current = null;
+        };
+        cleanupRef.current = stop;
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", stop);
+        window.addEventListener("pointercancel", stop);
     };
 
     return (
         <div
-            className={cl("crop-backdrop")}
-            onMouseDown={e => e.stopPropagation()}
-            onClick={e => e.stopPropagation()}
+            className={cl("crop-square", "lb-crop-square")}
+            style={{
+                left: `${crop.x * 100}%`,
+                top: `${crop.y * 100}%`,
+                width: `${crop.size * 100}%`,
+                height: `${crop.size * 100}%`,
+                pointerEvents: disabled ? "none" : undefined
+            }}
+            onPointerDown={e => startDrag(e, "move")}
         >
-            <div className={cl("crop-head")}>
-                <div>
-                    <div className={cl("crop-title")}>Set avatar</div>
-                    <div className={cl("crop-subtitle")}>Drag the square to move it, or the corner to resize.</div>
-                </div>
-                <button type="button" className={cl("crop-btn")} onClick={onClose} disabled={busy}>Cancel</button>
-            </div>
-
+            <div className={cl("crop-grids")} aria-hidden="true" />
             <div
-                ref={stageRef}
-                className={cl("crop-stage")}
-                onPointerMove={onPointerMove}
-                onPointerUp={stopDrag}
-                onPointerCancel={stopDrag}
-            >
-                <div ref={frameRef} className={cl("crop-frame")}>
-                    <img
-                        className={cl("crop-image")}
-                        src={src}
-                        alt=""
-                        draggable={false}
-                        onLoad={onLoad}
-                        onError={onError}
-                    />
-                    <div
-                        className={cl("crop-square")}
-                        style={{
-                            left: `${crop.x * 100}%`,
-                            top: `${crop.y * 100}%`,
-                            width: `${crop.size * 100}%`,
-                            height: `${crop.size * 100}%`
-                        }}
-                        onPointerDown={e => startDrag(e, "move")}
-                    >
-                        <div className={cl("crop-grids")} aria-hidden="true" />
-                        <div
-                            className={cl("crop-handle")}
-                            aria-label="Resize crop square"
-                            role="slider"
-                            onPointerDown={e => startDrag(e, "resize")}
-                        />
-                    </div>
-                </div>
-            </div>
-
-            <div className={cl("crop-actions")}>
-                <button type="button" className={cl("crop-btn")} onClick={onClose} disabled={busy}>Cancel</button>
-                <button
-                    type="button"
-                    className={cl("crop-btn", "primary")}
-                    onClick={() => void handleConfirm()}
-                    disabled={busy}
-                >
-                    {busy ? "Setting…" : "Set avatar"}
-                </button>
-            </div>
+                className={cl("crop-handle")}
+                aria-label="Resize crop square"
+                role="slider"
+                onPointerDown={e => startDrag(e, "resize")}
+            />
         </div>
     );
 }

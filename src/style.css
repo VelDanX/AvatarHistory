@@ -411,6 +411,7 @@
  * clips the zoom, so the magnified image never leaves the square (it cannot
  * climb onto the info pill or the thumbnails). */
 .vc-avh-lb-frame {
+    position: relative;
     width: min(100cqw, 100cqh, 768px);
     height: min(100cqw, 100cqh, 768px);
     border-radius: 16px;
@@ -1274,6 +1275,7 @@
     box-shadow: 0 0 0 9999px rgb(0 0 0 / 55%);
     cursor: grab;
     touch-action: none;
+    pointer-events: auto;
 }
 
 .vc-avh-crop-square:active {
@@ -1413,6 +1415,17 @@
 .vc-avh-crop-btn:disabled {
     opacity: 0.55;
     cursor: default;
+}
+
+.vc-avh-lb-toolbar-crop {
+    padding: 8px 10px;
+}
+
+.vc-avh-lb-crop-hint {
+    padding: 0 8px;
+    color: var(--text-muted);
+    font-size: 13px;
+    white-space: nowrap;
 }
 
 .vc-avh-gallery-range {
