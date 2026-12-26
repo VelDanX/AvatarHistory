@@ -556,12 +556,11 @@
 }
 
 .vc-avh-lb-btn.vc-avh-lb-set {
-    color: var(--brand-360, #5865f2);
+    color: var(--text-muted);
 }
 
 .vc-avh-lb-btn.vc-avh-lb-set:hover {
-    background: rgb(88 101 242 / 22%);
-    color: var(--brand-200, #c9cdfb);
+    color: var(--white-500);
 }
 
 .vc-avh-lb-btn.vc-avh-lb-download {
