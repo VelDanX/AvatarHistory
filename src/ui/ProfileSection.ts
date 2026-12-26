@@ -26,7 +26,7 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
         flexShrink: 0,
         radius: 12,
         overflowHidden: true,
-        background: "#00000040",
+        background: "#00000000",
         action: `open:${userId}:${index}`,
         children: [
             isImageUnavailable(userId, rec)

@@ -586,7 +586,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                 flexShrink: 0,
                 radius: 12,
                 overflowHidden: true,
-                background: "#00000040",
+                background: "#00000000",
                 border: active,
                 borderWidth: active ? 2 : 0,
                 borderColor: "#ffffff",
