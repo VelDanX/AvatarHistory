@@ -216,11 +216,11 @@ function buildStageCropOverlay(crop: NonNullable<LightboxState["crop"]>): Equico
     const grid: Equicord.UiNode[] = [1 / 3, 2 / 3].flatMap(f => ([
         {
             type: "stack", absolute: true, left: pct(f), top: 0, width: 1, height: "100%",
-            background: "#ffffff38", children: []
+            background: "#ffffff66", children: []
         },
         {
             type: "stack", absolute: true, left: 0, top: pct(f), width: "100%", height: 1,
-            background: "#ffffff38", children: []
+            background: "#ffffff66", children: []
         }
     ] as Equicord.UiNode[]));
     return {
@@ -245,20 +245,15 @@ function buildStageCropOverlay(crop: NonNullable<LightboxState["crop"]>): Equico
                 borderColor: "#ffffff",
                 children: [
                     ...grid,
+                    // Invisible corner hit zones: corners still resize, no visible circles.
                     ...([
-                        { type: "stack", absolute: true, top: 3, left: 3, width: 20, height: 20 },
-                        { type: "stack", absolute: true, top: 3, right: 3, width: 20, height: 20 },
-                        { type: "stack", absolute: true, bottom: 3, left: 3, width: 20, height: 20 },
-                        { type: "stack", absolute: true, bottom: 3, right: 3, width: 20, height: 20 }
+                        { type: "stack", absolute: true, top: 0, left: 0, width: 24, height: 24 },
+                        { type: "stack", absolute: true, top: 0, right: 0, width: 24, height: 24 },
+                        { type: "stack", absolute: true, bottom: 0, left: 0, width: 24, height: 24 },
+                        { type: "stack", absolute: true, bottom: 0, right: 0, width: 24, height: 24 }
                     ] as Equicord.UiNode[]).map(handle => ({
                         ...handle,
-                        radius: 10,
-                        border: true,
-                        borderWidth: 2,
-                        borderColor: "#111214",
-                        background: "#ffffff",
-                        align: "center",
-                        justify: "center",
+                        background: "#00000000",
                         children: []
                     } as Equicord.UiNode))
                 ]
