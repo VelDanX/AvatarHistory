@@ -35,28 +35,28 @@ export function LightboxToolbar({
         <div className={cl("lb-toolbar")}>
             <IconButton
                 tooltip="Choose image from computer"
-                className={cl("lb-btn")}
+                className={cl("lb-btn", "lb-pick")}
                 onClick={onPick}
             >
                 <ImageIcon width={24} height={24} />
             </IconButton>
             <IconButton
                 tooltip="Set as avatar"
-                className={cl("lb-btn")}
+                className={cl("lb-btn", "lb-set")}
                 onClick={onSet}
             >
                 <PencilSparkleIcon width={24} height={24} />
             </IconButton>
             <IconButton
                 tooltip="Download"
-                className={cl("lb-btn", rec.hasBlob && "has-blob")}
+                className={cl("lb-btn", "lb-download", rec.hasBlob && "has-blob")}
                 onClick={onDownload}
             >
                 <CloudDownloadIcon width={24} height={24} />
             </IconButton>
             <IconButton
                 tooltip="Copy URL"
-                className={cl("lb-btn")}
+                className={cl("lb-btn", "lb-copy")}
                 onClick={onCopy}
             >
                 <CopyIcon width={24} height={24} />
@@ -70,7 +70,7 @@ export function LightboxToolbar({
             </IconButton>
             <IconButton
                 tooltip="More"
-                className={cl("lb-btn")}
+                className={cl("lb-btn", "lb-more")}
                 onClick={onMoreClick}
                 onContextMenu={onMoreContextMenu}
             >

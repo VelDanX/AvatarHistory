@@ -550,6 +550,38 @@
     transform: scale(1.05);
 }
 
+/* Per-action button flags: pick muted, set brand, download positive, copy link. */
+.vc-avh-lb-btn.vc-avh-lb-pick {
+    color: var(--text-muted);
+}
+
+.vc-avh-lb-btn.vc-avh-lb-set {
+    color: var(--brand-360, #5865f2);
+}
+
+.vc-avh-lb-btn.vc-avh-lb-set:hover {
+    background: rgb(88 101 242 / 22%);
+    color: var(--brand-200, #c9cdfb);
+}
+
+.vc-avh-lb-btn.vc-avh-lb-download {
+    color: var(--status-positive, #23a55a);
+}
+
+.vc-avh-lb-btn.vc-avh-lb-download:hover {
+    background: rgb(35 165 90 / 22%);
+    color: var(--green-300, #4cba72);
+}
+
+.vc-avh-lb-btn.vc-avh-lb-copy {
+    color: var(--text-link, #00a8fc);
+}
+
+.vc-avh-lb-btn.vc-avh-lb-copy:hover {
+    background: rgb(0 168 252 / 20%);
+    color: var(--blue-200, #99e5ff);
+}
+
 .vc-avh-lb-btn.vc-avh-has-blob::after {
     content: "";
     position: absolute;
@@ -1388,7 +1420,7 @@
     min-width: 0;
     max-width: 24vw;
     font-weight: 600;
-    color: var(--text-normal);
+    color: var(--text-muted);
 }
 
 .vc-avh-lb-owner-avatar {
