@@ -105,6 +105,11 @@ export const settings = definePluginSettings({
                 || `Object URL cache must be a whole number from ${MIN_OBJECT_URL_CACHE_LIMIT} to ${MAX_OBJECT_URL_CACHE_LIMIT}`;
         },
     },
+    hideSettingsTab: {
+        type: OptionType.BOOLEAN,
+        default: false,
+        description: "Hide the separate AvatarHistory tab in Equicord settings. All settings stay reachable from the plugin card in Plugins",
+    },
     trackSelf: {
         type: OptionType.BOOLEAN,
         default: true,

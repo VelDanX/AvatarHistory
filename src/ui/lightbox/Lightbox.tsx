@@ -7,12 +7,10 @@
 import { classNameFactory } from "@utils/css";
 import { copyWithToast } from "@utils/discord";
 import { chooseFile } from "@utils/web";
-import { RenderModalProps } from "@vencord/discord-types";
 import {
     ContextMenuApi,
     Menu,
     moment,
-    openModal,
     RelationshipStore,
     showToast,
     useCallback,
@@ -41,6 +39,7 @@ import { openGearMenu } from "./gearMenu";
 import { openImageContextMenu } from "./imageMenu";
 import { LightboxToolbar } from "./LightboxToolbar";
 import { LightboxItem, LightboxSource, lightboxItemKey, useLightboxState } from "./useLightboxState";
+import { mountOverlay, OverlayHandle, pushEscapeHandler } from "../overlay";
 
 const cl = classNameFactory("vc-avh-");
 const SWIPE_THRESHOLD = 48;
@@ -60,38 +59,39 @@ function ArrowWithTail({ dir }: { dir: "left" | "right" }) {
     );
 }
 
-const activeClosers = new Set<() => void>();
+const activeLightboxes = new Set<OverlayHandle>();
 
 /** Closes every open avatar lightbox (called on plugin stop, before blob URLs are revoked). */
 export function closeAvatarLightbox(): void {
-    const closers = [...activeClosers];
-    activeClosers.clear();
-    for (const close of closers) close();
+    for (const handle of [...activeLightboxes]) {
+        activeLightboxes.delete(handle);
+        handle.close();
+    }
 }
 
 export function openAvatarLightbox(userId: string, initialIndex = 0): void {
-    openModal(modalProps => (
-        <AvatarLightbox
-            source={{ kind: "user", userId }}
-            initialIndex={initialIndex}
-            modalProps={modalProps}
-        />
-    ), {
-        onCloseRequest() {}
-    });
+    openLightboxOverlay({ kind: "user", userId }, initialIndex);
 }
 
 export function openAvatarGalleryLightbox(initialKey?: string): void {
-    openModal(modalProps => (
+    openLightboxOverlay({ kind: "gallery" }, 0, initialKey);
+}
+
+function openLightboxOverlay(source: LightboxSource, initialIndex: number, initialKey?: string): void {
+    closeAvatarLightbox();
+    let handle: OverlayHandle | null = null;
+    handle = mountOverlay(close => (
         <AvatarLightbox
-            source={{ kind: "gallery" }}
-            initialIndex={0}
+            source={source}
+            initialIndex={initialIndex}
             initialKey={initialKey}
-            modalProps={modalProps}
+            onClose={() => {
+                if (handle) activeLightboxes.delete(handle);
+                close();
+            }}
         />
-    ), {
-        onCloseRequest() {}
-    });
+    ));
+    activeLightboxes.add(handle);
 }
 
 /** Largest scale the stage image zooms to; 1 is the fit size. */
@@ -292,19 +292,22 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange, 
     );
 }
 
-function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
+function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     source: LightboxSource;
     initialIndex: number;
     initialKey?: string | null;
-    modalProps: RenderModalProps;
+    onClose(): void;
 }) {
-    const { onClose } = modalProps;
-    useEffect(() => {
-        activeClosers.add(onClose);
-        return () => {
-            activeClosers.delete(onClose);
-        };
-    }, [onClose]);
+    const escapeRef = useRef(onClose);
+    escapeRef.current = onClose;
+    const cropEscapeRef = useRef<(() => boolean) | null>(null);
+    useEffect(() => pushEscapeHandler(() => {
+        // Let an open context menu consume Escape without closing the viewer.
+        if (document.querySelector(".vc-avh-lb-menu")) return true;
+        if (cropEscapeRef.current?.()) return true;
+        escapeRef.current();
+        return true;
+    }), []);
     const {
         items,
         item,
@@ -446,6 +449,12 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
         setCropBusy(false);
     };
 
+    cropEscapeRef.current = () => {
+        if (!cropping) return false;
+        if (!cropBusy) cancelCrop();
+        return true;
+    };
+
     const confirmCrop = async (): Promise<void> => {
         if (cropBusy) return;
         const target = cropTarget;
@@ -469,11 +478,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
     useEffect(() => {
         if (!cropping) return;
         const onKeyDown = (e: KeyboardEvent): void => {
-            if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                if (!cropBusy) cancelCrop();
-            } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
                 e.preventDefault();
                 e.stopImmediatePropagation();
             }

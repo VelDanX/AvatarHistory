@@ -7,13 +7,13 @@
 import { useSettings } from "@api/Settings";
 import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
-import { Alerts, moment, openModal, showToast, useEffect, useReducer, useState, UserStore } from "@webpack/common";
-import type { RenderModalProps } from "@vencord/discord-types";
+import { Alerts, moment, showToast, useEffect, useReducer, useRef, useState, UserStore } from "@webpack/common";
 
 import { AvatarRecord, cachedBlobBytes, cachedBlobCount, history, removeRecord, subscribeBlobCache, subscribeHistory } from "../store";
 import { forgetAvatarEvidence } from "../tracking";
 import { openAvatarGalleryLightbox } from "./lightbox/Lightbox";
 import { downloadAvatar } from "./lightbox/actions";
+import { mountOverlay, OverlayHandle, pushEscapeHandler } from "./overlay";
 import { THUMB_SIZES, useAvatarImage } from "./useAvatarImage";
 
 const cl = classNameFactory("vc-avh-");
@@ -268,14 +268,7 @@ function GalleryContent({
                                                 toggle(key);
                                                 return;
                                             }
-                                            // Discord cannot stack a second modal reliably while the
-                                            // gallery window is still mounted; close it first.
-                                            if (modal && onClose) {
-                                                onClose();
-                                                window.setTimeout(() => openAvatarGalleryLightbox(key), 0);
-                                            } else {
-                                                openAvatarGalleryLightbox(key);
-                                            }
+                                            openAvatarGalleryLightbox(key);
                                         }}
                                     >
                                         <GalleryThumb userId={userId} rec={rec} />
@@ -359,40 +352,31 @@ function GalleryContent({
     );
 }
 
-let activeGalleryCloser: (() => void) | null = null;
+let activeGallery: OverlayHandle | null = null;
 
 export function closeAvatarGalleryModal(): void {
-    const close = activeGalleryCloser;
-    activeGalleryCloser = null;
-    close?.();
+    const handle = activeGallery;
+    activeGallery = null;
+    handle?.close();
 }
 
 export function openAvatarGalleryModal(): void {
     closeAvatarGalleryModal();
-    openModal(modalProps => <AvatarGalleryModal modalProps={modalProps} />, {
-        onCloseRequest() { },
-    });
+    activeGallery = mountOverlay(close => <AvatarGalleryModal onClose={close} />);
 }
 
-function AvatarGalleryModal({ modalProps }: { modalProps: RenderModalProps; }) {
-    const { onClose } = modalProps;
-
-    useEffect(() => {
-        activeGalleryCloser = onClose;
-        const onKeyDown = (e: KeyboardEvent): void => {
-            if (e.key === "Escape") onClose();
-        };
-        window.addEventListener("keydown", onKeyDown);
-        return () => {
-            if (activeGalleryCloser === onClose) activeGalleryCloser = null;
-            window.removeEventListener("keydown", onKeyDown);
-        };
-    }, [onClose]);
+function AvatarGalleryModal({ onClose }: { onClose(): void; }) {
+    const closeRef = useRef(onClose);
+    closeRef.current = onClose;
+    useEffect(() => pushEscapeHandler(() => {
+        closeRef.current();
+        return true;
+    }), []);
 
     return (
         <div
             className={cl("gallery-backdrop")}
-            onMouseDown={e => {
+            onClick={e => {
                 if (e.target === e.currentTarget) onClose();
             }}
         >

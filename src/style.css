@@ -2,6 +2,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    color: var(--text-muted);
 }
 
 .vc-avh-tracked-overview {
@@ -9,6 +10,7 @@
     flex-direction: column;
     gap: 8px;
     width: 100%;
+    color: var(--text-muted);
 }
 
 .vc-avh-tracked-overview-header {
@@ -20,6 +22,7 @@
 .vc-avh-tracked-overview-title {
     font-size: 15px;
     font-weight: 600;
+    color: var(--text-muted);
 }
 
 .vc-avh-tracked-overview-count {
@@ -148,7 +151,7 @@
     padding: 1px 7px;
     border-radius: 999px;
     background: var(--background-modifier-active);
-    color: var(--white-500);
+    color: var(--text-muted);
     font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
@@ -177,7 +180,7 @@
 
 .vc-avh-transfer-btn:hover {
     background: var(--background-modifier-hover);
-    color: var(--white-500);
+    color: var(--text-muted);
 }
 
 .vc-avh-transfer-btn:disabled {
@@ -519,9 +522,9 @@
     gap: 6px;
     padding: 8px;
     border-radius: 18px;
-    border: 1px solid rgb(255 255 255 / 12%);
+    border: 1px solid #ffffff1f;
     box-shadow: 0 8px 30px rgb(0 0 0 / 40%);
-    background: rgb(0 0 0 / 62%);
+    background: #0000009e;
     -webkit-backdrop-filter: blur(10px);
     backdrop-filter: blur(10px);
     z-index: 3;
@@ -536,7 +539,7 @@
     border: none;
     border-radius: 12px;
     background: transparent;
-    color: #b5bac1;
+    color: var(--text-muted);
     cursor: pointer;
     display: flex;
     align-items: center;
@@ -546,7 +549,7 @@
 
 .vc-avh-lb-btn:hover {
     background: rgb(255 255 255 / 14%);
-    color: var(--white-500);
+    color: var(--text-muted);
     transform: scale(1.05);
 }
 
@@ -605,7 +608,7 @@
 
 .vc-avh-lb-btn:disabled:hover {
     background: transparent;
-    color: #b5bac1;
+    color: var(--text-muted);
     transform: none;
 }
 
@@ -823,7 +826,7 @@
     line-height: 1.2 !important;
     text-transform: uppercase;
     letter-spacing: 0.02em;
-    color: #949ba4 !important;
+    color: var(--text-muted) !important;
     opacity: 1 !important;
 }
 
@@ -837,11 +840,11 @@
 }
 
 .vc-avh-lb-progress {
-    position: absolute;
+    position: fixed;
     left: 50%;
-    transform: translateX(-50%);
-    bottom: 258px;
-    z-index: 100;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 100010;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -916,6 +919,7 @@
     flex-direction: column;
     gap: 10px;
     width: 100%;
+    color: var(--text-muted);
 }
 
 .vc-avh-gallery-header {
@@ -934,6 +938,7 @@
 .vc-avh-gallery-title {
     font-size: 15px;
     font-weight: 600;
+    color: var(--text-muted);
 }
 
 .vc-avh-gallery-count {
@@ -1057,7 +1062,7 @@
     border-radius: 50%;
     border: 1px solid rgb(255 255 255 / 75%);
     background: rgb(0 0 0 / 45%);
-    color: var(--white-500);
+    color: var(--text-muted);
     font-size: 11px;
     font-weight: 700;
     line-height: 1;
@@ -1091,7 +1096,7 @@
 
 .vc-avh-gallery-btn:hover {
     background: var(--background-modifier-hover);
-    color: var(--white-500);
+    color: var(--text-muted);
 }
 
 .vc-avh-gallery-btn:disabled {
@@ -1106,7 +1111,7 @@
 
 .vc-avh-gallery-btn-danger:hover {
     background: #da373c;
-    color: var(--white-500);
+    color: var(--text-muted);
 }
 
 .vc-avh-gallery-empty {
@@ -1262,12 +1267,12 @@
 .vc-avh-crop-title {
     font-size: 20px;
     font-weight: 700;
-    color: var(--white-500, #fff);
+    color: var(--text-muted);
 }
 
 .vc-avh-crop-subtitle {
     margin-top: 3px;
-    color: rgb(255 255 255 / 62%);
+    color: var(--text-muted);
     font-size: 13px;
 }
 
@@ -1350,7 +1355,7 @@
 .vc-avh-crop-btn {
     height: 36px;
     padding: 0 16px;
-    border: 0;
+    border: 1px solid rgb(255 255 255 / 12%);
     border-radius: 9px;
     background: rgb(255 255 255 / 12%);
     color: var(--text-muted);
@@ -1364,12 +1369,13 @@
     background: rgb(255 255 255 / 20%);
 }
 
+/* Neutral, matching Phoenix's secondary action — no brand fill. */
 .vc-avh-crop-btn.primary {
-    background: var(--brand-experiment, #5865f2);
+    background: rgb(255 255 255 / 12%);
 }
 
 .vc-avh-crop-btn.primary:hover {
-    background: var(--brand-experiment-hover, #4752c4);
+    background: rgb(255 255 255 / 20%);
 }
 
 .vc-avh-crop-unavailable {
@@ -1394,7 +1400,7 @@
     height: 38px;
     border-radius: 10px;
     background: rgb(88 101 242 / 22%);
-    color: #b5bfff;
+    color: var(--text-muted);
 }
 
 .vc-avh-crop-unavailable-text {
@@ -1443,7 +1449,7 @@
 }
 
 .vc-avh-lb-toolbar-crop {
-    padding: 8px 10px;
+    padding: 8px;
 }
 
 .vc-avh-lb-crop-hint {
@@ -1484,4 +1490,10 @@
 
 .vc-avh-lb-info {
     align-items: center;
+}
+
+/* Full-window AvatarHistory overlays mount outside Discord's modal tree. */
+.vc-avh-overlay-host {
+    position: relative;
+    z-index: 100000;
 }

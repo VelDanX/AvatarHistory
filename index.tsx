@@ -7,6 +7,7 @@
 import "./src/style.css";
 
 import { addProfileSection, removeProfileSection } from "@api/ProfileSections";
+import { SettingsStore } from "@api/Settings";
 import { ImageIcon } from "@components/Icons";
 import SettingsPlugin from "@plugins/_core/settings";
 import { Logger } from "@utils/Logger";
@@ -38,6 +39,29 @@ const log = new Logger("AvatarHistory");
 function recordUserQuietly(user: Partial<User> | undefined, source: string): void {
     recordUserIfChanged(user)?.catch(e => log.warn(`${source}: failed to record ${user?.id}`, e));
 }
+
+function removeSettingsTab(): void {
+    removeFromArray(SettingsPlugin.customEntries, e => e.key === "equicord_avatar_history");
+    cleanupSettingsListener?.();
+    cleanupSettingsListener = null;
+}
+
+function syncSettingsTab(): void {
+    const hidden = settings.store.hideSettingsTab;
+    const exists = SettingsPlugin.customEntries.some(e => e.key === "equicord_avatar_history");
+    if (hidden && exists) {
+        removeFromArray(SettingsPlugin.customEntries, e => e.key === "equicord_avatar_history");
+    } else if (!hidden && !exists) {
+        SettingsPlugin.customEntries.push({
+            key: "equicord_avatar_history",
+            title: "AvatarHistory",
+            Component: AvatarHistorySettingsTab,
+            Icon: ImageIcon,
+        });
+    }
+}
+
+let cleanupSettingsListener: (() => void) | null = null;
 
 export default definePlugin({
     name: "AvatarHistory",
@@ -113,17 +137,17 @@ export default definePlugin({
     start() {
         startAvatarHistory();
         addProfileSection("avatarHistory", props => <AvatarHistoryProfileSection {...props} />);
-        SettingsPlugin.customEntries.push({
-            key: "equicord_avatar_history",
-            title: "AvatarHistory",
-            Component: AvatarHistorySettingsTab,
-            Icon: ImageIcon,
-        });
+        syncSettingsTab();
+        const onSettingsChange = (_: unknown, path: string): void => {
+            if (path === "plugins.AvatarHistory.hideSettingsTab") syncSettingsTab();
+        };
+        SettingsStore.addGlobalChangeListener(onSettingsChange);
+        cleanupSettingsListener = () => SettingsStore.removeGlobalChangeListener(onSettingsChange);
         log.info("AvatarHistory started");
     },
 
     async stop() {
-        removeFromArray(SettingsPlugin.customEntries, e => e.key === "equicord_avatar_history");
+        removeSettingsTab();
         removeProfileSection("avatarHistory");
         closeAvatarGalleryModal();
         closeAvatarLightbox();
