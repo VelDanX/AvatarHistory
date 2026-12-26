@@ -704,6 +704,18 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
                 />
             )}
 
+            {cropBusy && (
+                <div className={cl("lb-progress")}>
+                    <div className={cl("lb-progress-label")}>
+                        <span className={cl("lb-progress-spinner")} />
+                        Setting avatar…
+                    </div>
+                    <div className={cl("lb-progress-bar")}>
+                        <div className={cl("lb-progress-bar-fill")} />
+                    </div>
+                </div>
+            )}
+
             <AvatarRail
                 items={items}
                 index={index}
