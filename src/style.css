@@ -414,7 +414,7 @@
     position: relative;
     width: min(100cqw, 100cqh, 768px);
     height: min(100cqw, 100cqh, 768px);
-    border-radius: 16px;
+    border-radius: 0;
     overflow: hidden;
     box-shadow: 0 24px 64px rgb(0 0 0 / 60%);
     animation: vc-avh-lb-zoom-in 180ms ease-out;
@@ -1302,7 +1302,7 @@
     position: absolute;
     box-sizing: border-box;
     border: 2px solid #fff;
-    border-radius: 6px;
+    border-radius: 0;
     box-shadow: 0 0 0 9999px rgb(0 0 0 / 55%);
     cursor: grab;
     touch-action: none;
