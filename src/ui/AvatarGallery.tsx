@@ -263,7 +263,20 @@ function GalleryContent({
                                         className={cl("gallery-open")}
                                         title={title}
                                         aria-label={viewable ? `View ${title}` : title}
-                                        onClick={() => viewable ? openAvatarGalleryLightbox(key) : toggle(key)}
+                                        onClick={() => {
+                                            if (!viewable) {
+                                                toggle(key);
+                                                return;
+                                            }
+                                            // Discord cannot stack a second modal reliably while the
+                                            // gallery window is still mounted; close it first.
+                                            if (modal && onClose) {
+                                                onClose();
+                                                window.setTimeout(() => openAvatarGalleryLightbox(key), 0);
+                                            } else {
+                                                openAvatarGalleryLightbox(key);
+                                            }
+                                        }}
                                     >
                                         <GalleryThumb userId={userId} rec={rec} />
                                     </button>
