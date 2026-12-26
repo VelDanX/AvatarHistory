@@ -9,6 +9,8 @@ import { copyWithToast } from "@utils/discord";
 import { chooseFile } from "@utils/web";
 import { RenderModalProps } from "@vencord/discord-types";
 import {
+    ContextMenuApi,
+    Menu,
     moment,
     openModal,
     RelationshipStore,
@@ -515,9 +517,34 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
 
     const imageMenuDeps = {
         onSet: () => openCrop({ userId, rec }),
+        onPick: () => void openLocalCrop(),
         onDownload: handleDownload,
         onCopy: handleCopy,
         onDelete: () => setDeleteTarget({ userId, rec }),
+    };
+
+    const openSetMenu = (e: React.MouseEvent<HTMLButtonElement>): void => {
+        e.preventDefault();
+        e.stopPropagation();
+        ContextMenuApi.openContextMenu(e, () => (
+            <Menu.Menu
+                navId="vc-avh-lb-set-menu"
+                className={cl("lb-menu")}
+                onClose={ContextMenuApi.closeContextMenu}
+                aria-label="Set avatar"
+            >
+                <Menu.MenuItem
+                    id="set-saved-avatar"
+                    label="Set this avatar"
+                    action={() => openCrop({ userId, rec })}
+                />
+                <Menu.MenuItem
+                    id="set-local-image"
+                    label="Choose image from computer…"
+                    action={() => void openLocalCrop()}
+                />
+            </Menu.Menu>
+        ));
     };
 
     const gearMenuDeps = {
@@ -650,8 +677,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, modalProps }: {
             ) : (
                 <LightboxToolbar
                     rec={rec}
-                    onSet={() => openCrop({ userId, rec })}
-                    onPick={() => void openLocalCrop()}
+                    onSet={openSetMenu}
                     onDownload={handleDownload}
                     onCopy={handleCopy}
                     onDelete={() => setDeleteTarget({ userId, rec })}

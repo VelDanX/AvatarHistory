@@ -13,6 +13,7 @@ export function openImageContextMenu(
     e: React.MouseEvent,
     deps: {
         onSet(): void;
+        onPick(): void;
         onDownload(): void;
         onCopy(): void;
         onDelete(): void;
@@ -20,7 +21,7 @@ export function openImageContextMenu(
 ): void {
     e.preventDefault();
     e.stopPropagation();
-    const { onSet, onDownload, onCopy, onDelete } = deps;
+    const { onSet, onPick, onDownload, onCopy, onDelete } = deps;
     ContextMenuApi.openContextMenu(e, () => (
         <Menu.Menu
             navId="vc-avh-lb-img-menu"
@@ -29,6 +30,7 @@ export function openImageContextMenu(
             aria-label="Avatar options"
         >
             <Menu.MenuItem id="set-avatar" label="Set as avatar" action={onSet} />
+            <Menu.MenuItem id="choose-image" label="Choose image from computer…" action={onPick} />
             <Menu.MenuItem
                 id="download"
                 label="Download"

@@ -1023,7 +1023,7 @@
     border: 2px solid transparent;
     border-radius: 12px;
     overflow: hidden;
-    background: var(--background-primary);
+    background: transparent;
     cursor: pointer;
     transition: border-color 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
 }

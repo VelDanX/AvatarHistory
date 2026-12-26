@@ -45,7 +45,19 @@ export default definePlugin({
     authors: [{ name: "VelDanX", id: 1348551557355933759n }],
     version: "0.0.7",
     settings,
-    dependencies: ["ProfileSectionsAPI", "Settings"],
+    dependencies: ["ProfileSectionsAPI", "ProfileCollectionsAPI", "Settings"],
+
+    // The account popover uses Discord's profile collection slot, not the
+    // Member Since section slot, so add the same card there too. Sidebars get
+    // the section already; skip collections there to avoid showing it twice.
+    renderProfileCollection: {
+        priority: 0,
+        render: (props: { user?: User; currentUser?: User; isSideBar?: boolean; }) => {
+            if (props.isSideBar) return null;
+            const id = props.user?.id ?? props.currentUser?.id;
+            return id ? <AvatarHistoryProfileSection userId={id} /> : null;
+        },
+    },
 
     toolboxActions: {
         "Open AvatarHistory"() {
