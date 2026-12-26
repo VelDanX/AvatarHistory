@@ -239,7 +239,7 @@ function buildStageCropOverlay(crop: NonNullable<LightboxState["crop"]>): Equico
                 top: pct(y),
                 width: pct(size),
                 height: pct(size),
-                radius: 6,
+                radius: 0,
                 border: true,
                 borderWidth: 2,
                 borderColor: "#ffffff",
@@ -483,7 +483,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                 {
                     type: "stack",
                     fitSquare: stage,
-                    radius: 16,
+                    radius: 0,
                     overflowHidden: true,
                     background: "#00000000",
                     align: "center",
@@ -541,7 +541,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                     action: "noop",
                     children: state.crop
                         ? [
-                            { type: "text", text: "Drag the square to move it, or drag any corner to resize.", size: 13, color: "muted" },
+                            { type: "text", text: "Drag the square to move it, or a corner to resize.", size: 13, color: "muted" },
                             {
                                 type: "button",
                                 id: "avh-crop-cancel",
@@ -554,7 +554,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                                 type: "button",
                                 id: "avh-crop-confirm",
                                 label: state.crop.busy ? "Setting…" : "Set avatar",
-                                variant: "primary",
+                                variant: "secondary",
                                 action: "crop-confirm",
                                 disabled: state.crop.busy
                             }
