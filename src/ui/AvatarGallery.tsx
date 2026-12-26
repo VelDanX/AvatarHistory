@@ -226,21 +226,23 @@ function GalleryContent({
                 <div className={cl("gallery-header-title")}>
                     <span className={cl("gallery-title")}>Avatar gallery</span>
                     <span className={cl("gallery-count")}>{entries.length}</span>
+                </div>
+                <div className={cl("gallery-header-actions")}>
                     {paged && entries.length > 0 && (
                         <span className={cl("gallery-range")}>
                             {pageStart + 1}–{pageStart + visibleEntries.length} of {entries.length}
                         </span>
                     )}
+                    {modal ? (
+                        <button type="button" className={cl("gallery-btn")} onClick={() => onClose?.()}>
+                            Close
+                        </button>
+                    ) : (
+                        <button type="button" className={cl("gallery-btn")} onClick={() => openAvatarGalleryModal()}>
+                            Open window
+                        </button>
+                    )}
                 </div>
-                {modal ? (
-                    <button type="button" className={cl("gallery-btn")} onClick={() => onClose?.()}>
-                        Close
-                    </button>
-                ) : (
-                    <button type="button" className={cl("gallery-btn")} onClick={() => openAvatarGalleryModal()}>
-                        Open window
-                    </button>
-                )}
             </div>
 
             <StorageSummary />
@@ -330,17 +332,17 @@ function GalleryContent({
                     type="button"
                     className={cl("gallery-btn")}
                     disabled={selectedEntries.length === 0}
-                    onClick={() => updateGallerySelection(new Set())}
+                    onClick={() => void downloadSelected()}
                 >
-                    Clear selection
+                    Download selected ({selectedEntries.length})
                 </button>
                 <button
                     type="button"
                     className={cl("gallery-btn")}
                     disabled={selectedEntries.length === 0}
-                    onClick={() => void downloadSelected()}
+                    onClick={() => updateGallerySelection(new Set())}
                 >
-                    Download selected ({selectedEntries.length})
+                    Clear selection
                 </button>
                 <button
                     type="button"

@@ -27,42 +27,24 @@
 
 .vc-avh-tracked-overview-count {
     min-width: 22px;
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--background-modifier-active);
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: rgb(255 255 255 / 10%);
     color: var(--text-muted);
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
     text-align: center;
 }
 
 .vc-avh-tracked-overview-empty {
     color: var(--text-muted);
     font-size: 13px;
-    font-style: italic;
 }
 
 .vc-avh-tracked-overview-list {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    max-height: 260px;
-    overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-color: var(--scrollbar-thin-thumb) transparent;
-}
-
-.vc-avh-tracked-overview-list::-webkit-scrollbar {
-    width: 6px;
-}
-
-.vc-avh-tracked-overview-list::-webkit-scrollbar-thumb {
-    background-color: var(--scrollbar-thin-thumb);
-    border-radius: 3px;
-}
-
-.vc-avh-tracked-overview-list::-webkit-scrollbar-track {
-    background: transparent;
 }
 
 .vc-avh-tracked-overview-row {
@@ -74,7 +56,7 @@
 }
 
 .vc-avh-tracked-overview-row:hover {
-    background: var(--background-modifier-hover);
+    background: rgb(255 255 255 / 5%);
 }
 
 .vc-avh-tracked-overview-avatar {
@@ -101,18 +83,25 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 13px;
+    font-weight: 500;
+    color: var(--text-muted);
 }
 
 .vc-avh-tracked-overview-id {
-    align-self: flex-start;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 4px;
+    width: 100%;
     max-width: 100%;
     padding: 1px 6px;
     border: none;
     border-radius: 6px;
-    background: var(--background-modifier-active);
+    background: rgb(255 255 255 / 10%);
     color: var(--text-muted);
     font-size: 11px;
-    font-family: var(--font-code);
+    font-family: inherit;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -122,7 +111,7 @@
 
 .vc-avh-tracked-overview-id:hover {
     color: var(--text-muted);
-    background: var(--background-modifier-hover);
+    background: rgb(255 255 255 / 18%);
 }
 
 .vc-avh-tracked-overview-remove {
@@ -148,14 +137,13 @@
 
 .vc-avh-tracked-overview-source {
     flex: 0 0 auto;
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--background-modifier-active);
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: rgb(255 255 255 / 10%);
     color: var(--text-muted);
-    font-size: 11px;
-    font-weight: 600;
+    font-size: 12px;
+    font-weight: 500;
     text-transform: uppercase;
-    letter-spacing: 0.03em;
 }
 
 .vc-avh-transfer {
@@ -166,13 +154,13 @@
 }
 
 .vc-avh-transfer-btn {
-    height: 32px;
-    padding: 0 14px;
+    height: 30px;
+    padding: 0 12px;
     border: none;
     border-radius: 8px;
     background: var(--background-modifier-active);
     color: var(--text-muted);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 500;
     cursor: pointer;
     transition: background 0.15s ease, color 0.15s ease;
@@ -199,14 +187,17 @@
     gap: 3px;
     flex-basis: 100%;
     margin-top: 2px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgb(255 255 255 / 5%);
     color: var(--text-muted);
-    font-size: 12.5px;
+    font-size: 12px;
     line-height: 1.35;
 }
 
 .vc-avh-storage strong {
     color: var(--text-muted);
-    font-weight: 600;
+    font-weight: 500;
 }
 
 .vc-avh-storage-over {
@@ -269,13 +260,13 @@
 
 .vc-avh-profile-grid {
     display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
+    gap: 6px;
+    flex-wrap: nowrap;
 }
 
 .vc-avh-profile-thumb {
-    width: 56px;
-    height: 56px;
+    width: 48px;
+    height: 48px;
     border-radius: 12px;
     object-fit: cover;
     cursor: pointer;
@@ -914,10 +905,16 @@
     width: 100%;
 }
 
+.vc-avh-gallery-section .vc-avh-gallery-scroll {
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+}
+
 .vc-avh-gallery-content {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     width: 100%;
     color: var(--text-muted);
 }
@@ -926,10 +923,16 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
 }
 
 .vc-avh-gallery-header-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-avh-gallery-header-actions {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -943,29 +946,29 @@
 
 .vc-avh-gallery-count {
     min-width: 22px;
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--background-modifier-active);
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: rgb(255 255 255 / 10%);
     color: var(--text-muted);
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
     text-align: center;
 }
 
 .vc-avh-gallery-storage {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     padding: 8px 10px;
     border-radius: 8px;
-    background: var(--background-modifier-active);
+    background: rgb(255 255 255 / 5%);
     color: var(--text-muted);
-    font-size: 12.5px;
+    font-size: 12px;
 }
 
 .vc-avh-gallery-storage strong {
     color: var(--text-muted);
-    font-weight: 600;
+    font-weight: 500;
 }
 
 .vc-avh-gallery-storage-row {
@@ -973,7 +976,7 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 4px 12px;
+    gap: 8px;
 }
 
 .vc-avh-gallery-storage-meta {
@@ -985,7 +988,7 @@
     width: 100%;
     height: 6px;
     border-radius: 3px;
-    background: var(--background-modifier-hover);
+    background: rgb(255 255 255 / 10%);
     overflow: hidden;
 }
 
@@ -1014,7 +1017,7 @@
 
 .vc-avh-gallery-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, 56px);
+    grid-template-columns: repeat(auto-fill, 60px);
     gap: 8px;
     justify-content: start;
     align-content: start;
@@ -1022,8 +1025,8 @@
 
 .vc-avh-gallery-tile {
     position: relative;
-    width: 56px;
-    height: 56px;
+    width: 60px;
+    height: 60px;
     padding: 0;
     border: 2px solid transparent;
     border-radius: 12px;
@@ -1039,7 +1042,6 @@
 
 .vc-avh-gallery-tile.selected {
     border-color: var(--brand-experiment);
-    box-shadow: 0 0 0 2px var(--brand-experiment);
 }
 
 .vc-avh-gallery-thumb {
@@ -1054,16 +1056,16 @@
     position: absolute;
     top: 3px;
     right: 3px;
-    width: 17px;
-    height: 17px;
+    width: 20px;
+    height: 20px;
     display: flex;
     align-items: center;
     justify-content: center;
     border-radius: 50%;
-    border: 1px solid rgb(255 255 255 / 75%);
-    background: rgb(0 0 0 / 45%);
+    border: 1px solid #ffffffcc;
+    background: rgb(0 0 0 / 40%);
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     line-height: 1;
     pointer-events: none;
@@ -1105,19 +1107,18 @@
 }
 
 .vc-avh-gallery-btn-danger {
-    background: rgb(242 63 67 / 16%);
-    color: #f23f43;
+    background: #da373c;
+    color: var(--text-muted);
 }
 
 .vc-avh-gallery-btn-danger:hover {
-    background: #da373c;
+    background: #f23f43;
     color: var(--text-muted);
 }
 
 .vc-avh-gallery-empty {
     color: var(--text-muted);
     font-size: 13px;
-    font-style: italic;
 }
 
 .vc-avh-gallery-backdrop {
@@ -1184,9 +1185,10 @@
 .vc-avh-tab {
     display: flex;
     flex-direction: column;
-    gap: 18px;
-    margin: 0 -200px;
-    width: calc(100% + 400px);
+    gap: 16px;
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
     padding: 2px 1px 32px;
     color: var(--text-muted);
 }
@@ -1194,46 +1196,51 @@
 .vc-avh-tab-head {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
 }
 
 .vc-avh-tab-title {
-    font-size: 22px;
-    font-weight: 700;
+    font-size: 16px;
+    font-weight: 500;
     color: var(--text-muted);
-    letter-spacing: -0.3px;
 }
 
-.vc-avh-tab-subtitle,
-.vc-avh-tab-section-subtitle {
+.vc-avh-tab-subtitle {
     color: var(--text-muted);
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1.4;
+}
+
+.vc-avh-tab-divider {
+    width: 100%;
+    height: 1px;
+    background: rgb(255 255 255 / 12%);
 }
 
 .vc-avh-tab-section {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 16px;
-    border: 1px solid rgb(255 255 255 / 8%);
-    border-radius: 12px;
-    background: var(--background-secondary);
+    gap: 16px;
+}
+
+.vc-avh-tab-section-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
 }
 
 .vc-avh-tab-section-title {
     margin: 0;
     font-size: 16px;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-muted);
 }
 
 .vc-avh-tab-section-subtitle {
-    margin: -4px 0 0;
-}
-
-.vc-avh-tab-section .vc-avh-gallery-scroll {
-    max-height: 420px;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 14px;
+    line-height: 1.4;
 }
 
 /* Minimal square crop selector. */
@@ -1474,18 +1481,6 @@
 .vc-avh-gallery-scroll,
 .vc-avh-tracked-overview-list {
     scroll-behavior: smooth;
-}
-
-.vc-avh-tab {
-    margin: 0;
-    width: 100%;
-    max-width: 100%;
-}
-
-.vc-avh-tab-section .vc-avh-gallery-scroll {
-    max-height: none;
-    overflow: visible;
-    padding-right: 0;
 }
 
 .vc-avh-lb-info {

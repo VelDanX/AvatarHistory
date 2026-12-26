@@ -65,25 +65,29 @@ export function AvatarHistorySettingsTab() {
                 <span className={cl("tab-subtitle")}>Browse saved avatars, storage usage, tracked users and plugin settings.</span>
             </div>
 
-            <section className={cl("tab-section")}>
-                <AvatarGallerySection viewable paged />
-            </section>
+            <AvatarGallerySection viewable paged />
+
+            <div className={cl("tab-divider")} />
+
+            <TrackedUsersOverview />
+
+            <div className={cl("tab-divider")} />
 
             <section className={cl("tab-section")}>
-                <h3 className={cl("tab-section-title")}>Tracked users</h3>
-                <p className={cl("tab-section-subtitle")}>Users whose avatar changes are saved automatically or manually.</p>
-                <TrackedUsersOverview />
-            </section>
-
-            <section className={cl("tab-section")}>
-                <h3 className={cl("tab-section-title")}>Transfer</h3>
-                <p className={cl("tab-section-subtitle")}>Export or import the full avatar history.</p>
+                <div className={cl("tab-section-head")}>
+                    <h3 className={cl("tab-section-title")}>Transfer</h3>
+                    <p className={cl("tab-section-subtitle")}>Export or import the full avatar history.</p>
+                </div>
                 <HistoryTransfer />
             </section>
 
+            <div className={cl("tab-divider")} />
+
             <section className={cl("tab-section")}>
-                <h3 className={cl("tab-section-title")}>Settings</h3>
-                <p className={cl("tab-section-subtitle")}>These settings are also available from the plugin card in Plugins.</p>
+                <div className={cl("tab-section-head")}>
+                    <h3 className={cl("tab-section-title")}>Settings</h3>
+                    <p className={cl("tab-section-subtitle")}>These settings are also available from the plugin card in Plugins.</p>
+                </div>
                 <PluginSettingsRows />
             </section>
         </div>

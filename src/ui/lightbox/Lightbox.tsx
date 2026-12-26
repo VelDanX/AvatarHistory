@@ -44,6 +44,13 @@ import { mountOverlay, OverlayHandle, pushEscapeHandler } from "../overlay";
 const cl = classNameFactory("vc-avh-");
 const SWIPE_THRESHOLD = 48;
 
+function formatBytes(bytes: number): string {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "";
+    if (bytes < 1024) return `${Math.round(bytes)} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes >= 100 * 1024 ? 0 : 1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
+}
+
 function ArrowWithTail({ dir }: { dir: "left" | "right" }) {
     return (
         <svg width={16} height={16} viewBox="0 0 16 16" fill="none" aria-hidden>
@@ -623,8 +630,12 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
                 </span>
                 <span className={cl("lb-sep")} aria-hidden="true" />
                 <span className={cl("lb-meta")}>
-                    {date.format("D MMM YYYY H:mm")} UTC{tz}
-                    {rec.width && rec.height ? ` · ${rec.width}×${rec.height}` : ""}
+                    {[
+                        `${date.format("D MMM YYYY H:mm")} UTC${tz}`,
+                        rec.width && rec.height ? `${rec.width}×${rec.height}` : "",
+                        rec.format ? rec.format.toUpperCase() : "",
+                        formatBytes(rec.size),
+                    ].filter(Boolean).join(" · ")}
                 </span>
             </div>
 
