@@ -39,8 +39,3 @@ export function requestFrame(callback: (time: number) => void): number {
     if (typeof requestAnimationFrame === "function") return requestAnimationFrame(callback);
     return setTimeout(() => callback(Date.now()), 16) as unknown as number;
 }
-
-export function cancelFrame(handle: number): void {
-    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(handle);
-    else clearTimeout(handle as unknown as ReturnType<typeof setTimeout>);
-}

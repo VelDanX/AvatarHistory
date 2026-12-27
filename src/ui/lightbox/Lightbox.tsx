@@ -342,7 +342,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     const [deleteTarget, setDeleteTarget] = useState<LightboxItem | null>(null);
     const [confirmClear, setConfirmClear] = useState(false);
     const [cropTarget, setCropTarget] = useState<LightboxItem | null>(null);
-    const [localCrop, setLocalCrop] = useState<{ file: File; url: string; } | null>(null);
+    const [localCrop, setLocalCrop] = useState<{ file: File; url: string; dims?: { width: number; height: number; }; } | null>(null);
     const [crop, setCrop] = useState<CropRect>({ x: 0, y: 0, size: 1 });
     const [cropBusy, setCropBusy] = useState(false);
     /** Current stage zoom, mirrored up from StageImage; 1 is the fit size. */
@@ -372,7 +372,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     }, [userId, rec?.hash]);
 
     // Release a picked file preview when the viewer closes.
-    const localCropRef = useRef<{ file: File; url: string; } | null>(null);
+    const localCropRef = useRef<{ file: File; url: string; dims?: { width: number; height: number; }; } | null>(null);
     localCropRef.current = localCrop;
     useEffect(() => () => {
         if (localCropRef.current) URL.revokeObjectURL(localCropRef.current.url);
@@ -438,9 +438,20 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
             const file = await chooseFile("image/png,image/jpeg,image/webp,image/gif");
             if (!file) return;
             setCropTarget(null);
+            const url = URL.createObjectURL(file);
+            let dims: { width: number; height: number; } | undefined;
+            try {
+                const img = new Image();
+                await new Promise<void>(resolve => {
+                    img.onload = () => resolve();
+                    img.onerror = () => resolve();
+                    img.src = url;
+                });
+                if (img.naturalWidth && img.naturalHeight) dims = { width: img.naturalWidth, height: img.naturalHeight };
+            } catch { }
             setLocalCrop(prev => {
                 if (prev) URL.revokeObjectURL(prev.url);
-                return { file, url: URL.createObjectURL(file) };
+                return { file, url, dims };
             });
             setCrop({ x: 0, y: 0, size: 1 });
             setCropBusy(false);
@@ -630,12 +641,19 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
                 </span>
                 <span className={cl("lb-sep")} aria-hidden="true" />
                 <span className={cl("lb-meta")}>
-                    {[
-                        `${date.format("D MMM YYYY H:mm")} UTC${tz}`,
-                        rec.width && rec.height ? `${rec.width}×${rec.height}` : "",
-                        rec.format ? rec.format.toUpperCase() : "",
-                        formatBytes(rec.size),
-                    ].filter(Boolean).join(" · ")}
+                    {(localCrop
+                        ? [
+                            `Local image — ${localCrop.file.name}`,
+                            localCrop.dims ? `${localCrop.dims.width}×${localCrop.dims.height}` : "",
+                            (localCrop.file.name.split(".").pop() ?? "").toUpperCase(),
+                            formatBytes(localCrop.file.size),
+                        ]
+                        : [
+                            `${date.format("D MMM YYYY H:mm")} UTC${tz}`,
+                            rec.width && rec.height ? `${rec.width}×${rec.height}` : "",
+                            rec.format ? rec.format.toUpperCase() : "",
+                            formatBytes(rec.size),
+                        ]).filter(Boolean).join(" · ")}
                 </span>
             </div>
 

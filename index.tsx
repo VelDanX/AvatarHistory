@@ -6,14 +6,15 @@
 
 import "./src/style.css";
 
-import { addProfileSection, removeProfileSection } from "@api/ProfileSections";
 import { SettingsStore } from "@api/Settings";
+import { openPluginModal } from "@components/settings/tabs/plugins/PluginModal";
 import { ImageIcon } from "@components/Icons";
 import SettingsPlugin from "@plugins/_core/settings";
 import { Logger } from "@utils/Logger";
 import { removeFromArray } from "@utils/misc";
 import definePlugin from "@utils/types";
 import { User } from "@vencord/discord-types";
+import Plugins from "~plugins";
 import { SettingsRouter } from "@webpack/common";
 
 import { userContextPatch } from "./src/contextMenu";
@@ -49,8 +50,10 @@ function removeSettingsTab(): void {
 function syncSettingsTab(): void {
     const hidden = settings.store.hideSettingsTab;
     const exists = SettingsPlugin.customEntries.some(e => e.key === "equicord_avatar_history");
+    let changed = false;
     if (hidden && exists) {
         removeFromArray(SettingsPlugin.customEntries, e => e.key === "equicord_avatar_history");
+        changed = true;
     } else if (!hidden && !exists) {
         SettingsPlugin.customEntries.push({
             key: "equicord_avatar_history",
@@ -58,6 +61,15 @@ function syncSettingsTab(): void {
             Component: AvatarHistorySettingsTab,
             Icon: ImageIcon,
         });
+        changed = true;
+    }
+    // The settings modal caches its sidebar layout; reopen the current settings
+    // route so the added/removed entry is reflected immediately.
+    if (changed) {
+        try {
+            if (hidden) SettingsRouter.openUserSettings("equicord_main_panel");
+            else SettingsRouter.openUserSettings("equicord_avatar_history_panel");
+        } catch { }
     }
 }
 
@@ -69,15 +81,14 @@ export default definePlugin({
     authors: [{ name: "VelDanX", id: 1348551557355933759n }],
     version: "0.0.7",
     settings,
-    dependencies: ["ProfileSectionsAPI", "ProfileCollectionsAPI", "Settings"],
+    dependencies: ["ProfileCollectionsAPI", "Settings"],
 
-    // The account popover uses Discord's profile collection slot, not the
-    // Member Since section slot, so add the same card there too. Sidebars get
-    // the section already; skip collections there to avoid showing it twice.
+    // The profile collection slot covers user popouts, the account popover and
+    // the DM sidebar; AvatarHistory therefore registers only here to avoid a
+    // duplicate card in the profile popout.
     renderProfileCollection: {
         priority: 0,
         render: (props: { user?: User; currentUser?: User; isSideBar?: boolean; }) => {
-            if (props.isSideBar) return null;
             const id = props.user?.id ?? props.currentUser?.id;
             return id ? <AvatarHistoryProfileSection userId={id} /> : null;
         },
@@ -85,7 +96,8 @@ export default definePlugin({
 
     toolboxActions: {
         "Open AvatarHistory"() {
-            SettingsRouter.openUserSettings("equicord_avatar_history_panel");
+            if (settings.store.hideSettingsTab) openPluginModal(Plugins.AvatarHistory);
+            else SettingsRouter.openUserSettings("equicord_avatar_history_panel");
         },
     },
 
@@ -136,7 +148,6 @@ export default definePlugin({
 
     start() {
         startAvatarHistory();
-        addProfileSection("avatarHistory", props => <AvatarHistoryProfileSection {...props} />);
         syncSettingsTab();
         const onSettingsChange = (_: unknown, path: string): void => {
             if (path === "plugins.AvatarHistory.hideSettingsTab") syncSettingsTab();
@@ -148,7 +159,6 @@ export default definePlugin({
 
     async stop() {
         removeSettingsTab();
-        removeProfileSection("avatarHistory");
         closeAvatarGalleryModal();
         closeAvatarLightbox();
         await stopAvatarHistory();
