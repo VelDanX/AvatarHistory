@@ -100,11 +100,11 @@ This is the Equicord-2 (`dev` branch) plugin, not the Equicord/Electron `userplu
    git apply /path/to/avatarHistory-equicord2/patches/equicord2-ui-hooks.patch
    ```
 
-   The patch is a diff against Equicord-2 `dev` commit `ac82571` (the snapshot
-   this plugin was built and tested against). It is a **host-side** patch for
+   The patch is a diff against Equicord-2 `dev` commit `6fe0fec` (the snapshot
+   this plugin is built and tested against). It is a **host-side** patch for
    `crates/equicord-loader` — see "What the patch is" below. Upstream Equicord-2
-   has moved on since `ac82571`, so applying it to a much newer `dev` may need
-   a small rebase.
+   moves fast, so if your checkout is newer than `6fe0fec` and the patch does not
+   apply cleanly, run `git apply --3way` or rebase the small diff.
 2. Copy this plugin directory into the Equicord-2 checkout as
    `plugins/avatarHistory/` (or clone directly to that path), then build and
    install:
@@ -409,10 +409,11 @@ Set avatar находятся в той же панели, а во время з
    git apply /path/to/avatarHistory-equicord2/patches/equicord2-ui-hooks.patch
    ```
 
-   Патч сделан против Equicord-2 `dev` коммита `ac82571` (снимок, на котором
+   Патч сделан против Equicord-2 `dev` коммита `6fe0fec` (снимок, на котором
    плагин собран и проверен). Это **патч хоста** для `crates/equicord-loader` —
-   подробнее ниже. Upstream `dev` с тех пор ушёл вперёд, поэтому на более
-   свежих коммитах может потребоваться небольшая перебазировка патча.
+   подробнее ниже. Upstream `dev` быстро меняется, поэтому если ваш чекаут новее `6fe0fec` и
+   патч не применяется чисто, используйте `git apply --3way` или перебазируйте
+   небольшой diff.
 2. Скопируйте эту папку плагина в чекаут Equicord-2 как
    `plugins/avatarHistory/`, затем соберите и установите:
 
