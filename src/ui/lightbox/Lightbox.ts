@@ -447,7 +447,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                         },
                         {
                             type: "text",
-                            text: displayNameFor(userId, userId),
+                            text: displayNameFor(userId),
                             size: 13,
                             weight: 600,
                             color: "muted"

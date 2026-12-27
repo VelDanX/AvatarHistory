@@ -61,10 +61,12 @@ export function nameOf(user: any): string | undefined {
     return user?.global_name || user?.globalName || user?.username || undefined;
 }
 
-export function displayNameFor(userId: string, fallback = userId): string {
+export function displayNameFor(userId: string, fallback = "Unknown user"): string {
     const me = UserStore.getCurrentUser();
     if (me?.id === userId) return nameOf(me) ?? fallback;
-    const known = resolveKnownUser(userId) ?? (globalThis as any).equicord?.users?.get?.(userId);
+    const known = resolveKnownUser(userId)
+        ?? (globalThis as any).equicord?.users?.get?.(userId)
+        ?? (globalThis as any).equicord?.users?.friend?.(userId);
     return (known && nameOf(known)) || fallback;
 }
 

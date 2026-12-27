@@ -35,7 +35,7 @@ function overviewEntries(): OverviewEntry[] {
                 : "manual";
         const name = source === "self"
             ? (self ? nameOf(self) : undefined) ?? "Unknown user"
-            : displayNameFor(id, "Unknown user");
+            : displayNameFor(id);
         return { id, name, source };
     });
     entries.sort((a, b) => a.name.localeCompare(b.name));
