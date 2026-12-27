@@ -74,7 +74,7 @@ export const settings = definePluginSettings({
     objectUrlCacheLimit: {
         type: OptionType.NUMBER,
         default: DEFAULT_OBJECT_URL_CACHE_LIMIT,
-        description: "How many recently viewed avatar images stay ready as in-memory object URLs (8–512). Visible thumbnails are kept regardless; closing the viewer releases them for eviction",
+        description: "How many recently viewed avatar image data URLs stay cached in memory (8–512). Keeps Set avatar and export fast without re-reading disk",
         isValid: (value: number) => {
             const count = Number(value);
             return (Number.isInteger(count)

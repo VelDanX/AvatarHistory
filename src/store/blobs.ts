@@ -72,35 +72,49 @@ export function hasLocalBlob(userId: string, rec: AvatarRecord): boolean {
     return host.exists(blobKeyFor(userId, rec.hash, rec.format));
 }
 
-export function blobImageSrc(userId: string, rec: AvatarRecord, fallback: string): string {
-    return hasLocalBlob(userId, rec) ? blobAssetPath(userId, rec) : fallback;
-}
+// Bounded LRU of decoded local copies kept as in-memory data URLs. Phoenix's
+// QuickJS runtime has no createObjectURL, so this cache is what actually keeps
+// recently used avatar bytes hot for Set avatar/export without re-reading disk.
+const blobDataUrlCache = new Map<string, string>();
 
-const recentBlobKeys = new Set<string>();
-
-/** Tracks recently rendered local avatar paths for the storage overview. */
-export function touchBlobPath(userId: string, rec: AvatarRecord): void {
-    const key = blobKeyFor(userId, rec.hash, rec.format);
-    recentBlobKeys.delete(key);
-    recentBlobKeys.add(key);
-    const limit = objectUrlCacheLimit();
-    while (recentBlobKeys.size > limit) {
-        const first = recentBlobKeys.values().next().value;
-        if (first === undefined) break;
-        recentBlobKeys.delete(first);
+function trimBlobDataUrlCache(): void {
+    const limit = Math.max(1, objectUrlCacheLimit());
+    while (blobDataUrlCache.size > limit) {
+        const oldest = blobDataUrlCache.keys().next().value;
+        if (oldest === undefined) break;
+        blobDataUrlCache.delete(oldest);
     }
 }
 
+/** Marks a local blob as recently used (keeps its cached data URL hot). */
+export function touchBlobPath(userId: string, rec: AvatarRecord): void {
+    const key = blobKeyFor(userId, rec.hash, rec.format);
+    const cached = blobDataUrlCache.get(key);
+    if (cached === undefined) return;
+    blobDataUrlCache.delete(key);
+    blobDataUrlCache.set(key, cached);
+}
+
 export function cachedObjectPathCount(): number {
-    return recentBlobKeys.size;
+    return blobDataUrlCache.size;
 }
 
 export function readBlobDataUrl(userId: string, rec: AvatarRecord): string | null {
+    const key = blobKeyFor(userId, rec.hash, rec.format);
+    const cached = blobDataUrlCache.get(key);
+    if (cached !== undefined) {
+        blobDataUrlCache.delete(key);
+        blobDataUrlCache.set(key, cached);
+        return cached;
+    }
     const host = hostBlobs();
     if (!host) return null;
-    const data = host.read(blobKeyFor(userId, rec.hash, rec.format));
+    const data = host.read(key);
     if (!data) return null;
-    return `data:image/${rec.format};base64,${data}`;
+    const url = `data:image/${rec.format};base64,${data}`;
+    blobDataUrlCache.set(key, url);
+    trimBlobDataUrlCache();
+    return url;
 }
 
 export function cachedBlobBytes(): number {
@@ -248,15 +262,8 @@ export function removeBlobForRecord(userId: string, rec: AvatarRecord): void {
     if (!host) return;
     for (const format of new Set<AvatarFormat>([rec.format, "png", "gif", "webp"])) {
         const key = blobKeyFor(userId, rec.hash, format);
-        recentBlobKeys.delete(key);
+        blobDataUrlCache.delete(key);
         host.remove(key);
-    }
-}
-
-export function cancelBlobFetches(userId: string, recs: AvatarRecord[]): void {
-    for (const rec of recs) {
-        const key = recordKey(userId, rec.hash);
-        if (pendingBlobs.has(key)) revokedFetches.add(key);
     }
 }
 
@@ -348,6 +355,3 @@ export function ensureAvatarBlob(userId: string, rec: AvatarRecord): Promise<boo
     return promise;
 }
 
-export function clearFailedBlobState(): void {
-    failedKeys.clear();
-}

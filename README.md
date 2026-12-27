@@ -29,7 +29,7 @@ uses the `equicord` bridge for storage, images, REST and gateway events.
 - Background tracking: avatars of tracked users are re-checked periodically
 - Settings show a live overview of tracked users (count + list, badges for `you`/`friend`/`manual`, copyable IDs, untrack buttons)
 - Polite to the API: background checks are paced, capped per interval and back off automatically on rate limits
-- Instant capture: any rendered avatar of a tracked user (member list, DMs, messages...) is recorded on the spot
+- Instant capture: avatar changes seen in the client's gateway stream (messages, presence, member updates) and on opened profiles are recorded as they arrive; there is no DOM resource-timing sniffer in Phoenix
 - Guild member data is a source too: a tracked user's new avatar is recorded from member updates and chunks, even before it is rendered — no extra API calls
 - Syncs the whole list of your own previous avatars that Discord keeps server-side (`/users/@me/avatars`) — at startup or on demand from the context menu
 - Profile section with a 4-avatar preview in one row; click opens the fullscreen viewer on that very avatar
@@ -80,7 +80,7 @@ The dedicated **AvatarHistory** tab (settings sidebar → AvatarHistory) contain
 | `hideSettingsTab` | ✘ | Hide the separate AvatarHistory tab in settings. All settings stay reachable from the plugin card in Plugins |
 | `cacheBudgetMegabytes` | 512 | Total storage budget for local avatar copies, in MB (32–4096). When reached, new copies are skipped; existing copies and all history records stay |
 | `downloadConcurrency` | 3 | Maximum simultaneous avatar image downloads (1–8). Lower is gentler on network/CPU; higher fills a large history faster |
-| `objectUrlCacheLimit` | 64 | How many recently viewed image paths stay ready in the in-memory cache (8–512). Visible thumbnails are kept regardless; closing the viewer releases them for eviction |
+| `objectUrlCacheLimit` | 64 | How many recently viewed avatar image data URLs stay cached in memory (8–512). Keeps Set avatar/export fast without re-reading disk |
 | `trackSelf` | ✔ | Track your own avatar changes |
 | `trackFriends` | ✘ | Auto-track avatar changes of all your friends |
 | `pollTracked` | ✔ | Periodically re-check tracked users' avatars in the background. If disabled, avatars of other tracked users only update when you view their profile |
@@ -187,9 +187,9 @@ ignores unknown fields, future timestamps and unsafe avatar IDs. Limits:
 
 ## Equicord-2 host notes
 
-- Local copies are plain files served through the artwork/asset hook rather
-  than DOM object URLs; the `objectUrlCacheLimit` setting is shown for parity
-  and bounds recently rendered local paths.
+- Local copies are plain files served through the artwork/asset hook; the
+  `objectUrlCacheLimit` setting bounds how many decoded local copies stay cached
+  as in-memory data URLs for quick Set avatar/export.
 - WebP data URLs are not converted to PNG for Set avatar; GIF frames are kept
   when applying an animated avatar.
 - The lightbox supports wheel/double-click zoom and drag panning; backdrop
@@ -303,8 +303,9 @@ storage refactor cannot break the rest of the plugin.
   «вы»/«друг»/«вручную», копируемые UserID, кнопки удаления)
 - Бережно к API: фоновые проверки идут с паузами, ограничены за интервал и сами
   отступают при рейт-лимитах
-- Мгновенный захват: любая отрисованная аватарка отслеживаемого юзера (список
-  участников, DM, сообщения...) попадает в историю сразу
+- Мгновенный захват: смены аватара из гейтвей-потока клиента (сообщения,
+  присутствие, обновления участников) и при открытии профиля записываются сразу;
+  DOM-снайфера resource timing в Phoenix нет
 - Данные участников сервера — тоже источник: новый аватар отслеживаемого
   юзера фиксируется из обновлений участников и чанков, ещё до отрисовки —
   без дополнительных запросов к API
@@ -388,7 +389,7 @@ Set avatar находятся в той же панели, а во время з
 | `hideSettingsTab` | ✘ | Скрыть отдельную вкладку AvatarHistory в настройках. Все настройки остаются в карточке плагина в Plugins |
 | `cacheBudgetMegabytes` | 512 | Общий бюджет хранения локальных копий аватаров, МБ (32–4096). При достижении новые копии не сохраняются; существующие копии и все записи истории остаются |
 | `downloadConcurrency` | 3 | Максимум одновременных загрузок изображений аватаров (1–8). Меньше — бережнее к сети и CPU; больше — быстрее наполняет большую историю |
-| `objectUrlCacheLimit` | 64 | Сколько недавно просмотренных путей к изображениям остаются в кэше (8–512). Видимые миниатюры сохраняются в любом случае; закрытие просмотрщика освобождает их для вытеснения |
+| `objectUrlCacheLimit` | 64 | Сколько недавно просмотренных data URL аватаров остаются в памяти (8–512). Ускоряет Set avatar и экспорт без повторного чтения диска |
 | `trackSelf` | ✔ | Отслеживать свой аватар |
 | `trackFriends` | ✘ | Автоотслеживание аватаров всех друзей |
 | `pollTracked` | ✔ | Периодически перепроверять аватарки отслеживаемых в фоне. Если выключено — аватарки других отслеживаемых обновляются только при просмотре их профиля |
@@ -496,9 +497,9 @@ Equicord-2 запускает JS плагинов в QuickJS: плагин оп�
 
 ## Особенности хоста Equicord-2
 
-- Локальные копии — обычные файлы, отдаваемые через хук ассетов, а не object
-  URL DOM; настройка `objectUrlCacheLimit` оставлена для совместимости и
-  ограничивает число недавно показанных локальных путей.
+- Локальные копии — обычные файлы, отдаваемые через хук ассетов; настройка
+  `objectUrlCacheLimit` ограничивает число декодированных копий, кэшируемых
+  в памяти как data URL для быстрого Set avatar/экспорта.
 - Data URL WebP не конвертируются в PNG при установке аватара; анимированные
   аватары сохраняют кадры при применении GIF.
 - Лайтбокс поддерживает зум колесом/двойным кликом и перетаскивание;

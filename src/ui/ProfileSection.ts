@@ -28,6 +28,8 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
         overflowHidden: true,
         background: "#00000000",
         action: `open:${userId}:${index}`,
+        hover: true,
+        hoverBackground: "#ffffff14",
         children: [
             isImageUnavailable(userId, rec)
                 ? placeholderTile(rec, PREVIEW_THUMB_SIZE, 10)
@@ -53,11 +55,14 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
                 gap: 8,
                 align: "center",
                 padding: 4,
+                radius: 8,
                 action: `open:${userId}:0`,
+                hover: true,
+                hoverBackground: "#ffffff0d",
                 children: [
-                    { type: "text", text: "AVATAR HISTORY", size: 14, weight: 700, color: "muted" },
-                    { type: "text", text: `${count} ${count === 1 ? "change" : "changes"}`, size: 12, color: "muted" },
-                    { type: "icon", icon: "icons/ArrowSmallRight.svg", size: 14, color: "muted" }
+                    { type: "text", text: "AVATAR HISTORY", size: 14, weight: 700, color: "muted", hoverColor: "#a5b4ff" },
+                    { type: "text", text: `${count} ${count === 1 ? "change" : "changes"}`, size: 12, color: "muted", hoverColor: "#a5b4ff" },
+                    { type: "icon", icon: "icons/ArrowSmallRight.svg", size: 14, color: "muted", hoverColor: "#a5b4ff" }
                 ]
             },
             { type: "row", width: "100%", gap: 6, children: thumbs }

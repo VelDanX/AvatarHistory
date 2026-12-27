@@ -35,7 +35,8 @@ import {
 } from "../common";
 import { placeholderStage, placeholderTile } from "../avatarPlaceholder";
 import { galleryEntries } from "../galleryStore";
-import { applyAvatar, applyCroppedAvatar, applyLocalCroppedAvatar, copyUrlForRecord, downloadAvatar } from "./actions";
+import { parseImageDimensions } from "../../sync/image";
+import { applyCroppedAvatar, applyLocalCroppedAvatar, copyUrlForRecord, downloadAvatar } from "./actions";
 
 interface LightboxState {
     selectedKey: string | null;
@@ -43,12 +44,11 @@ interface LightboxState {
     zoom: number;
     panX: number;
     panY: number;
-    confirm: "delete" | "clear" | "set" | null;
+    confirm: "delete" | "clear" | null;
     confirmKey: string | null;
     more: boolean;
     setMenu: boolean;
     imageMenu: boolean;
-    setting: boolean;
     railToken: number;
     railOffset: number;
     crop: {
@@ -60,6 +60,10 @@ interface LightboxState {
         busy: boolean;
         localKey?: string;
         localName?: string;
+        localSize?: number;
+        localWidth?: number;
+        localHeight?: number;
+        localFormat?: string;
     } | null;
 }
 
@@ -292,12 +296,21 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
         ? localBlobAssetPath(state.crop.localKey)
         : imageSrcFor(userId, rec, recordCdnSize(rec, COPY_SIZE));
     const stageUnavailable = !state.crop?.localKey && isImageUnavailable(userId, rec);
-    const metaParts = [
-        formatDateTime(rec.timestamp),
-        rec.width > 0 && rec.height > 0 ? `${rec.width}×${rec.height}` : "",
-        rec.format ? rec.format.toUpperCase() : "",
-        formatBytes(rec.size)
-    ].filter(Boolean);
+    const metaParts = state.crop?.localKey
+        ? [
+            `Local image${state.crop.localName ? ` — ${state.crop.localName}` : ""}`,
+            state.crop.localWidth && state.crop.localHeight
+                ? `${state.crop.localWidth}×${state.crop.localHeight}`
+                : "",
+            state.crop.localFormat ? state.crop.localFormat.toUpperCase() : "",
+            formatBytes(state.crop.localSize ?? 0)
+        ].filter(Boolean)
+        : [
+            formatDateTime(rec.timestamp),
+            rec.width > 0 && rec.height > 0 ? `${rec.width}×${rec.height}` : "",
+            rec.format ? rec.format.toUpperCase() : "",
+            formatBytes(rec.size)
+        ].filter(Boolean);
     const dateMeta = metaParts.join(" · ");
 
     const toolbarButtons: Equicord.UiNode[] = [
@@ -314,7 +327,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             radius: 12,
             action: "set-menu",
             active: state.setMenu,
-            disabled: state.setting
+            disabled: Boolean(state.crop?.busy)
         },
         {
             type: "button",
@@ -751,18 +764,9 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
         children.push(confirmBar("Delete this avatar?", "Delete", "delete-confirm", "danger"));
     } else if (state.confirm === "clear") {
         children.push(confirmBar("Clear all history for this user?", "Clear", "clear-confirm", "danger"));
-    } else if (state.confirm === "set") {
-        children.push(confirmBar(
-            "Set this avatar on your Discord profile?",
-            "Set avatar",
-            "set-confirm",
-            "danger",
-            state.setting,
-            "Setting…"
-        ));
     }
 
-    if (state.setting) {
+    if (state.crop?.busy) {
         children.push({
             type: "row",
             absolute: true,
@@ -832,7 +836,6 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         more: false,
         setMenu: false,
         imageMenu: false,
-        setting: false,
         railToken: 0,
         railOffset: -(start * (RAIL_SLOT_SIZE + 10)),
         crop: null
@@ -900,8 +903,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             return;
         }
         if (key === "escape") {
-            if (state.setting) return;
-            closeSelf();
+                closeSelf();
             return;
         }
         if (key !== "left" && key !== "right" && key !== "arrowleft" && key !== "arrowright") return;
@@ -922,7 +924,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         if (previousKey && previousKey !== lightboxItemKey(resolved.item)) {
             resetZoom();
             state.crop = null;
-            if (state.confirm === "delete" || state.confirm === "set") {
+            if (state.confirm === "delete") {
                 state.confirm = null;
                 state.confirmKey = null;
             }
@@ -1021,7 +1023,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 // the drag-pan release echo as well.
                 if (Date.now() - lastActionAt < 350) return;
                 if (Date.now() - lastPanAt < 500) return;
-                if (state.crop || state.setting) return;
+                if (state.crop) return;
                 if (state.more || state.imageMenu || state.setMenu) {
                     state.more = false;
                     state.imageMenu = false;
@@ -1263,6 +1265,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                         state.confirmKey = null;
                         state.more = false;
                         resetZoom();
+                        const dims = parseImageDimensions(file.bytes, ext === "gif" ? "gif" : ext === "webp" ? "webp" : "png");
                         state.crop = {
                             recKey: `local:${key}`,
                             userId: item.userId,
@@ -1271,7 +1274,11 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                             size: 1,
                             busy: false,
                             localKey: key,
-                            localName: name
+                            localName: name,
+                            localSize: file.bytes.length,
+                            localWidth: dims?.width ?? 0,
+                            localHeight: dims?.height ?? 0,
+                            localFormat: ext === "jpg" ? "jpeg" : ext
                         };
                         refresh();
                     } catch (e) {
@@ -1354,23 +1361,6 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                         toast("Failed to clear history", "critical");
                     }
                     refresh();
-                })();
-                return;
-            }
-            if (action === "set-confirm") {
-                const item = confirmItem();
-                if (!item || state.setting) return;
-                state.confirm = null;
-                state.confirmKey = null;
-                state.setting = true;
-                refresh();
-                void (async () => {
-                    try {
-                        await applyAvatar(item.userId, item.rec);
-                    } finally {
-                        state.setting = false;
-                        refresh();
-                    }
                 })();
                 return;
             }

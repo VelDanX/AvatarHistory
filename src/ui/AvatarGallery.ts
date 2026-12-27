@@ -27,8 +27,10 @@ let galleryModalHandle: Equicord.CustomModalHandle | null = null;
 let galleryLastActionAt = 0;
 let galleryConfirmingDelete = false;
 // The checkmark overlaps the tile's view area; GPUI delivers the same mouse-up
-// to both, so the action that arrives right after its twin is an echo.
-let galleryLastClick: { action: "toggle" | "view"; at: number } | null = null;
+// to both, so the action that arrives right after its twin is an echo. Only
+// the exact same avatar's twin is ignored — a quick click on another tile is
+// a deliberate action.
+let galleryLastClick: { action: "toggle" | "view"; key: string; at: number; } | null = null;
 
 function galleryStorageInfo(entries: GalleryEntry[]): {
     used: number;
@@ -305,22 +307,6 @@ export function galleryToolbarNode(entries: GalleryEntry[]): Equicord.UiNode {
     };
 }
 
-export function renderGallery(): Equicord.UiNode {
-    const entries = galleryEntries();
-    return {
-        type: "stack",
-        width: "100%",
-        gap: 8,
-        children: [
-            galleryHeaderNode(entries, false),
-            galleryStorageNode(entries),
-            entries.length
-                ? galleryGridNode(entries, 300, "avh-gallery-settings")
-                : { type: "text", text: "No avatar records yet.", size: 13, color: "muted" },
-            galleryToolbarNode(entries)
-        ]
-    };
-}
 
 function buildGalleryWindowBody(): Equicord.UiNode {
     const entries = galleryEntries();
@@ -387,6 +373,7 @@ export function openAvatarGalleryWindow(): void {
     if (galleryModalHandle) closeGalleryWindow();
     galleryConfirmingDelete = false;
     galleryLastActionAt = Date.now();
+    galleryLastClick = null;
     let handle: Equicord.CustomModalHandle | null = null;
     const onClose = (): void => {
         if (galleryModalHandle === handle) galleryModalHandle = null;
@@ -434,17 +421,20 @@ export function handleGalleryAction(action: string): void {
     }
     if (action.startsWith("gallery-view:")) {
         const now = Date.now();
-        if (galleryLastClick?.action === "toggle" && now - galleryLastClick.at < 250) return;
-        galleryLastClick = { action: "view", at: now };
         const key = action.slice("gallery-view:".length);
+        if (galleryLastClick?.action === "toggle" && galleryLastClick.key === key && now - galleryLastClick.at < 250) return;
+        galleryLastClick = { action: "view", key, at: now };
+        // The gallery window is its own modal; close it first so the viewer
+        // cannot end up behind a stale gallery handle.
+        closeGalleryWindow();
         openAvatarGalleryViewer(key);
         return;
     }
     if (action.startsWith("gallery-toggle:")) {
         const now = Date.now();
-        if (galleryLastClick?.action === "view" && now - galleryLastClick.at < 250) return;
-        galleryLastClick = { action: "toggle", at: now };
         const key = action.slice("gallery-toggle:".length);
+        if (galleryLastClick?.action === "view" && galleryLastClick.key === key && now - galleryLastClick.at < 250) return;
+        galleryLastClick = { action: "toggle", key, at: now };
         if (gallerySelected.has(key)) gallerySelected.delete(key);
         else gallerySelected.add(key);
         refreshGalleryUi();

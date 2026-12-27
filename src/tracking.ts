@@ -92,10 +92,6 @@ function isPlatformUnavailableError(e: unknown): boolean {
     return /not available on this platform/i.test(text) || /RestAPI is not available/i.test(text);
 }
 
-export function isRestUnavailable(): boolean {
-    return restUnavailable;
-}
-
 /** One-time check whether this host exposes REST; the first rejection with the
  *  platform message flips it and pauses the background sweep. */
 function noteRestUnavailable(): void {
@@ -162,15 +158,6 @@ export function shouldTrack(userId: string): boolean {
     if (self?.id && userId === self.id) return settings.store.trackSelf;
     if (isTracked(userId)) return true;
     return settings.store.trackFriends && isFriend(userId);
-}
-
-export function isAnyTrackingActive(): boolean {
-    if (settings.store.trackSelf || settings.store.trackFriends) return true;
-    const self = UserStore.getCurrentUser();
-    for (const id of listTrackedUsers()) {
-        if (!self || id !== self.id) return true;
-    }
-    return false;
 }
 
 function delayedUserIds(now = Date.now()): (userId: string) => boolean {

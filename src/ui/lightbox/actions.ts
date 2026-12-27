@@ -8,7 +8,7 @@ import { RestAPI } from "@api/RestAPI";
 import { log } from "@utils/Logger";
 import { downloadToDownloads } from "@utils/native";
 
-import { blobKeyFor, ensureAvatarBlob, hasLocalBlob, isImageUnavailable, readBlobDataUrl, removeLocalBlob } from "../../store";
+import { blobKeyFor, ensureAvatarBlob, hasLocalBlob, isImageUnavailable, removeLocalBlob } from "../../store";
 import { avatarUrlForRecord, buildAvatarUrlFallbacks, recordCdnSize } from "../../cdnUrl";
 import { bytesToDataUrl, fetchImageBytes } from "../../sync/image";
 import { settings } from "../../settings";
@@ -53,13 +53,6 @@ async function avatarBytes(userId: string, rec: AvatarRecord): Promise<Uint8Arra
         if (bytes) return bytes;
     }
     return null;
-}
-
-export async function avatarDataUrl(userId: string, rec: AvatarRecord): Promise<string | null> {
-    const local = readBlobDataUrl(userId, rec);
-    if (local) return local;
-    const bytes = await avatarBytes(userId, rec);
-    return bytes ? bytesToDataUrl(bytes, rec.format) : null;
 }
 
 /** Crops the selected historical avatar to a square and applies it to the current user. */
@@ -226,10 +219,6 @@ export async function applyLocalCroppedAvatar(key: string, name: string, crop: A
         }
         return false;
     }
-}
-
-export async function applyAvatar(userId: string, rec: AvatarRecord): Promise<void> {
-    await applyCroppedAvatar(userId, rec, { x: 0, y: 0, size: 1 });
 }
 
 export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<void> {
