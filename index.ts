@@ -47,7 +47,7 @@ export default definePlugin({
 
     start() {
         startAvatarHistory();
-        addProfileSection("avatarHistory", renderProfileSection, 10);
+        addProfileSection("avatarHistory", renderProfileSection, 10, true);
         registerContextMenus(cleanups);
         cleanups.push(addGatewayListener("equicord:keydown", (data: any) => {
             // A held key repeats; acting on repeats cascades Escape through
