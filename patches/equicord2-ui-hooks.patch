@@ -1660,7 +1660,7 @@ index d73e7fe..cafeadf 100644
  
      #[test]
 diff --git a/crates/equicord-loader/src/components/settings/tabs/plugins.rs b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
-index ba21510..1df89aa 100644
+index ba21510..0b0c230 100644
 --- a/crates/equicord-loader/src/components/settings/tabs/plugins.rs
 +++ b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
 @@ -1408,9 +1408,6 @@ fn box_action(next: NextPlace, slot: &str, owner: &str, id: &str, node: &Value)
@@ -1691,10 +1691,12 @@ index ba21510..1df89aa 100644
                      style.px::<1>(style.layout.min_size, 0.0);
                      style.flex_shrink(1.0);
                  });
-@@ -1598,6 +1591,19 @@ pub(crate) fn render_extension_node_at(
-             if kind == "row" && node["wrap"] == true {
-                 container = g.style(container, |style| style.put(style.layout.flex_wrap, 1u8));
+@@ -1610,6 +1603,21 @@ pub(crate) fn render_extension_node_at(
+                 }
+                 container = g.child(container, rendered);
              }
++            // Hover highlights go on after the children are attached: Phoenix's
++            // div_child keeps the parent's interactivity only on the final Div.
 +            if !matches!(slot, "profile_tab") && node["action"].as_str().is_some() {
 +                let active = node["active"].as_bool() == Some(true);
 +                let hover = node["hover"].as_bool() == Some(true)
@@ -1708,10 +1710,10 @@ index ba21510..1df89aa 100644
 +                    container = g.hover_background(container, color);
 +                }
 +            }
-             let child_context = context.child(background);
-             let overlap = node["avatarOverlap"].as_f64().unwrap_or(0.).clamp(0., 10.) as f32;
-             let children = node["children"].as_array().map(Vec::as_slice).unwrap_or_default();
-@@ -1706,10 +1712,16 @@ pub(crate) fn render_extension_node_at(
+             let primary = box_action(next, slot, owner, id, node);
+             if let Some(token) = &primary {
+                 if node["children"][0]["type"] == "avatar"
+@@ -1706,10 +1714,16 @@ pub(crate) fn render_extension_node_at(
          "icon" => {
              if let Some(icon_path) = g.valid_icon(node) {
                  let size = node["size"].as_f64().unwrap_or(16.0) as f32;
@@ -1729,7 +1731,7 @@ index ba21510..1df89aa 100644
                  let icon = g.hover_icon(icon_path, size, color, hover);
                  let icon = if let Some(tooltip) = node["tooltip"].as_str().filter(|text| !text.is_empty())
                      && let Some(place) = next()
-@@ -1773,15 +1785,19 @@ pub(crate) fn render_extension_node_at(
+@@ -1773,15 +1787,19 @@ pub(crate) fn render_extension_node_at(
              box_div
          }
          "image" if matches!(slot, "message_accessory" | "profile_section") => {
@@ -1756,7 +1758,7 @@ index ba21510..1df89aa 100644
              if let Some(height) = node["height"].as_f64() {
                  return g.animated_cover_fill_width(asset, height as f32, radius, 0);
              }
-@@ -1798,6 +1814,9 @@ pub(crate) fn render_extension_node_at(
+@@ -1798,6 +1816,9 @@ pub(crate) fn render_extension_node_at(
                  .foreground(raw)
                  .unwrap_or_else(|| extension_text_color(raw));
              let mut label = g.text(text, size, weight, color);
@@ -1766,7 +1768,7 @@ index ba21510..1df89aa 100644
              if let Some(width) = node["width"].as_f64() {
                  label = g.style(label, |style| style.px::<1>(style.layout.size, width as f32));
              }
-@@ -1914,6 +1933,85 @@ fn node_token(plugin: &str, key: &str, action: &str, node: &Value) -> Result<&'s
+@@ -1914,6 +1935,85 @@ fn node_token(plugin: &str, key: &str, action: &str, node: &Value) -> Result<&'s
      }
  }
  
@@ -1852,7 +1854,7 @@ index ba21510..1df89aa 100644
  pub(in crate::components::settings) fn render_ui_node(
      g: &Gpui,
      plugin: &'static str,
-@@ -1930,10 +2028,28 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1930,10 +2030,28 @@ pub(in crate::components::settings) fn render_ui_node(
          "stack" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
              let mut stack = g.stack(gap);
@@ -1882,7 +1884,7 @@ index ba21510..1df89aa 100644
          }
          "row" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
-@@ -1942,15 +2058,23 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1942,15 +2060,23 @@ pub(in crate::components::settings) fn render_ui_node(
                  Some("end") => FLEX_END,
                  _ => START,
              };
@@ -1911,7 +1913,7 @@ index ba21510..1df89aa 100644
          }
          "card" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
-@@ -1960,19 +2084,113 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1960,19 +2086,113 @@ pub(in crate::components::settings) fn render_ui_node(
              for child in node["children"].as_array().into_iter().flatten() {
                  container = g.child(container, render_ui_node(g, plugin, key, child, depth + 1, scroll));
              }
@@ -2027,7 +2029,7 @@ index ba21510..1df89aa 100644
          "heading" => {
              let title = node["title"].as_str().unwrap_or_default();
              let mut box_div = g.child(g.stack(4.0), g.text(title, 16.0, 500.0, TEXT));
-@@ -1989,15 +2207,26 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1989,15 +2209,26 @@ pub(in crate::components::settings) fn render_ui_node(
                  Some("muted") => MUTED,
                  Some("danger") => RED,
                  Some("link") => LINK,
