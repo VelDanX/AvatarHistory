@@ -329,6 +329,26 @@ index df55f49..e08186f 100644
              #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
              let updated = false;
              json!({ "ok": updated, "id": id })
+diff --git a/crates/equicord-loader/src/bridge/mod.rs b/crates/equicord-loader/src/bridge/mod.rs
+index b134afa..988a29e 100644
+--- a/crates/equicord-loader/src/bridge/mod.rs
++++ b/crates/equicord-loader/src/bridge/mod.rs
+@@ -290,11 +290,14 @@ pub(crate) fn toolbox_rows(plugin: &plugins::Plugin) -> Arc<[ToolboxRow]> {
+         .unwrap_or_default()
+ }
+ 
+-#[cfg(windows)]
++#[cfg(any(windows, test))]
+ pub(crate) fn toolbox_click(owner: &'static plugins::Plugin, label: &'static str) {
++    #[cfg(windows)]
+     if toolbox_rows(owner).iter().any(|row| row.0 == label) {
+         send(Task::ToolboxClick { owner, label });
+     }
++    #[cfg(not(windows))]
++    let _ = (owner, label);
+ }
+ 
+ #[cfg(windows)]
 diff --git a/crates/equicord-loader/src/bridge/prelude.js b/crates/equicord-loader/src/bridge/prelude.js
 index 19be3b4..9558f09 100644
 --- a/crates/equicord-loader/src/bridge/prelude.js
@@ -1640,7 +1660,7 @@ index d73e7fe..cafeadf 100644
  
      #[test]
 diff --git a/crates/equicord-loader/src/components/settings/tabs/plugins.rs b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
-index ba21510..6fe6fd2 100644
+index ba21510..1df89aa 100644
 --- a/crates/equicord-loader/src/components/settings/tabs/plugins.rs
 +++ b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
 @@ -1408,9 +1408,6 @@ fn box_action(next: NextPlace, slot: &str, owner: &str, id: &str, node: &Value)
@@ -1746,7 +1766,7 @@ index ba21510..6fe6fd2 100644
              if let Some(width) = node["width"].as_f64() {
                  label = g.style(label, |style| style.px::<1>(style.layout.size, width as f32));
              }
-@@ -1914,6 +1933,83 @@ fn node_token(plugin: &str, key: &str, action: &str, node: &Value) -> Result<&'s
+@@ -1914,6 +1933,85 @@ fn node_token(plugin: &str, key: &str, action: &str, node: &Value) -> Result<&'s
      }
  }
  
@@ -1767,7 +1787,9 @@ index ba21510..6fe6fd2 100644
 +    key: &'static str,
 +) -> Div {
 +    let active = node["active"].as_bool() == Some(true);
-+    let hover = node["hover"].as_bool() == Some(true) || node["action"].as_str().is_some();
++    let hover = node["hover"].as_bool() == Some(true)
++        || node["action"].as_str().is_some()
++        || node.get("hoverBackground").is_some();
 +    div = crate::components::plugin_modal::style_box(g, div, node);
 +    if hover && !active {
 +        let color = crate::components::plugin_modal::parse_color(
@@ -1830,7 +1852,7 @@ index ba21510..6fe6fd2 100644
  pub(in crate::components::settings) fn render_ui_node(
      g: &Gpui,
      plugin: &'static str,
-@@ -1930,10 +2026,28 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1930,10 +2028,28 @@ pub(in crate::components::settings) fn render_ui_node(
          "stack" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
              let mut stack = g.stack(gap);
@@ -1860,7 +1882,7 @@ index ba21510..6fe6fd2 100644
          }
          "row" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
-@@ -1942,15 +2056,23 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1942,15 +2058,23 @@ pub(in crate::components::settings) fn render_ui_node(
                  Some("end") => FLEX_END,
                  _ => START,
              };
@@ -1889,7 +1911,7 @@ index ba21510..6fe6fd2 100644
          }
          "card" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
-@@ -1960,19 +2082,113 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1960,19 +2084,113 @@ pub(in crate::components::settings) fn render_ui_node(
              for child in node["children"].as_array().into_iter().flatten() {
                  container = g.child(container, render_ui_node(g, plugin, key, child, depth + 1, scroll));
              }
@@ -2005,7 +2027,7 @@ index ba21510..6fe6fd2 100644
          "heading" => {
              let title = node["title"].as_str().unwrap_or_default();
              let mut box_div = g.child(g.stack(4.0), g.text(title, 16.0, 500.0, TEXT));
-@@ -1989,15 +2205,26 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1989,15 +2207,26 @@ pub(in crate::components::settings) fn render_ui_node(
                  Some("muted") => MUTED,
                  Some("danger") => RED,
                  Some("link") => LINK,
