@@ -2090,35 +2090,48 @@ index 46d0e11..06adaf0 100644
          let at = if kind == MOUSE_MOVE { 0x04 } else { 0x08 };
          // SAFETY: a mouse_move keeps its window position in logical pixels at 0x04, a mouse_down or mouse_up at 0x08 and
 diff --git a/crates/equicord-loader/src/plugin_api/notifications/mod.rs b/crates/equicord-loader/src/plugin_api/notifications/mod.rs
-index 33a53d4..572f2bb 100644
+index 33a53d4..3a65e7d 100644
 --- a/crates/equicord-loader/src/plugin_api/notifications/mod.rs
 +++ b/crates/equicord-loader/src/plugin_api/notifications/mod.rs
-@@ -279,7 +279,7 @@ fn aspect(bytes: &[u8]) -> Option<f32> {
+@@ -279,7 +279,8 @@ fn aspect(bytes: &[u8]) -> Option<f32> {
  // Blocks on the download, so only off the main thread.
  pub fn image_asset(url: &str) -> Option<(&'static str, f32)> {
      static ASSETS: Mutex<Option<HashMap<String, (&'static str, f32)>>> = Mutex::new(None);
 -    const MOST: usize = 256;
++    static NEXT_SLOT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 +    const MOST: usize = 2048;
      let cached = ASSETS
          .lock()
          .unwrap_or_else(|err| err.into_inner())
-@@ -300,7 +300,14 @@ pub fn image_asset(url: &str) -> Option<(&'static str, f32)> {
+@@ -299,10 +300,23 @@ pub fn image_asset(url: &str) -> Option<(&'static str, f32)> {
+     };
      let mut assets = ASSETS.lock().unwrap_or_else(|err| err.into_inner());
      let assets = assets.get_or_insert_default();
-     if assets.len() >= MOST {
+-    if assets.len() >= MOST {
 -        return None;
-+        // Recycle the least useful slot instead of refusing new images forever:
-+        // drop the oldest entry and reuse its animation path.
-+        if let Some(oldest) = assets.keys().next().cloned() {
-+            assets.remove(&oldest);
+-    }
+-    let path = interned_asset(&format!("equicord/notification/{}.{extension}", assets.len())).ok()?;
++    // Reuse the path of an evicted entry (or a fresh slot while under the
++    // bound) so the interned asset pool never grows past MOST paths.
++    let reuse = if assets.len() >= MOST {
++        let oldest = assets.keys().next().cloned()?;
++        let (path, _) = assets.remove(&oldest)?;
++        crate::components::artwork::remove(path);
++        Some(path)
++    } else {
++        None
++    };
++    let path = match reuse {
++        Some(path) => path,
++        None => {
++            let slot = NEXT_SLOT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            interned_asset(&format!("equicord/notification/{}.{extension}", slot)).ok()?
 +        }
-+        if assets.len() >= MOST {
-+            return None;
-+        }
-     }
-     let path = interned_asset(&format!("equicord/notification/{}.{extension}", assets.len())).ok()?;
++    };
      let asset = (path, aspect(&bytes).unwrap_or(9.0 / 16.0));
-@@ -310,6 +317,11 @@ pub fn image_asset(url: &str) -> Option<(&'static str, f32)> {
+     crate::components::artwork::add(path, bytes);
+     assets.insert(url.to_owned(), asset);
+@@ -310,6 +324,11 @@ pub fn image_asset(url: &str) -> Option<(&'static str, f32)> {
  }
  
  pub fn loaded_image(url: &str) -> Option<(&'static str, f32)> {
