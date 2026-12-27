@@ -2041,7 +2041,7 @@ index ba21510..6fe6fd2 100644
                  label
              }
 diff --git a/crates/equicord-loader/src/patches/middle_click_tweaks.rs b/crates/equicord-loader/src/patches/middle_click_tweaks.rs
-index 46d0e11..aa2c227 100644
+index 46d0e11..06adaf0 100644
 --- a/crates/equicord-loader/src/patches/middle_click_tweaks.rs
 +++ b/crates/equicord-loader/src/patches/middle_click_tweaks.rs
 @@ -443,6 +443,22 @@ extern "Rust" fn dispatch_event_detour<const KEYBOARD_ONLY: bool>(
@@ -2055,9 +2055,9 @@ index 46d0e11..aa2c227 100644
 +    {
 +        return (false, true);
 +    }
-+    // Key input (Escape/arrows) while a plugin overlay modal is open on Linux.
-+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-+    if kind == 8 && crate::components::plugin_modal::handle_key_event(event) {
++    // Key input (Escape/arrows) while a plugin overlay modal is open.
++    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
++    if kind == KEY_DOWN && crate::components::plugin_modal::handle_key_event(event) {
 +        return (false, true);
 +    }
 +    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
