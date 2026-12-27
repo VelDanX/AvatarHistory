@@ -669,7 +669,7 @@ index 173ac8b..a85c86a 100644
      pub fn group(&self, mut div: Div, name: &'static str) -> Div {
          let (Some(&(group, _)), Some(&(_, interactivity_off))) = (GROUP.get(), OVERLAY.get()) else {
 diff --git a/crates/equicord-loader/src/components/plugin_modal.rs b/crates/equicord-loader/src/components/plugin_modal.rs
-index 59ce609..cb86af0 100644
+index 59ce609..0d938f8 100644
 --- a/crates/equicord-loader/src/components/plugin_modal.rs
 +++ b/crates/equicord-loader/src/components/plugin_modal.rs
 @@ -110,9 +110,9 @@ const SMALL: u8 = 1;
@@ -1587,7 +1587,15 @@ index 59ce609..cb86af0 100644
      let min_width: Option<f32> = match modal.size {
          MODAL_SIZE_XL => Some(740.0),
          MODAL_SIZE_LG => Some(620.0),
-@@ -1815,7 +2422,7 @@ mod tests {
+@@ -1786,6 +2393,7 @@ mod tests {
+             size: MODAL_SIZE_SM,
+             body: json!({}),
+             footer: Vec::new(),
++            overlay: false,
+         });
+         assert!(current_custom(9, "Test"));
+         assert!(!current_custom(8, "Test"));
+@@ -1815,7 +2423,7 @@ mod tests {
          begin_render();
          let a = input_place("a", "save a").unwrap();
          super::super::gpui::remember_text_input(a);
@@ -1597,7 +1605,7 @@ index 59ce609..cb86af0 100644
          assert_eq!(input_action(a), None);
      }
 diff --git a/crates/equicord-loader/src/components/settings/mod.rs b/crates/equicord-loader/src/components/settings/mod.rs
-index d73e7fe..9cc3518 100644
+index d73e7fe..cafeadf 100644
 --- a/crates/equicord-loader/src/components/settings/mod.rs
 +++ b/crates/equicord-loader/src/components/settings/mod.rs
 @@ -135,7 +135,7 @@ pub fn apply_section_location() {
@@ -1626,6 +1634,22 @@ index d73e7fe..9cc3518 100644
  const CORE_PAGES: usize = PAGE_LABELS.len() - TAB_OWNERS.len();
  static ACTIVE_TABS: AtomicUsize = AtomicUsize::new(0);
  static PAGE_IDS: [[u8; PAGE_LABELS.len()]; 1 << TAB_OWNERS.len()] = {
+@@ -1208,10 +1213,11 @@ mod tests {
+ 
+     #[test]
+     fn hiding_a_tab_preserves_the_other_page_ids() {
+-        assert_eq!(PAGE_IDS[0], [31, 32, 33, 34, 35, 36, 37, 0, 0, 0, 0]);
+-        assert_eq!(PAGE_IDS[5], [31, 32, 33, 34, 35, 36, 37, 38, 40, 0, 0]);
+-        assert_eq!(PAGE_IDS[8], [31, 32, 33, 34, 35, 36, 37, 41, 0, 0, 0]);
+-        assert_eq!(PAGE_IDS[15], [31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41]);
++        assert_eq!(PAGE_IDS[0], [31, 32, 33, 34, 35, 36, 37, 0, 0, 0, 0, 0]);
++        assert_eq!(PAGE_IDS[5], [31, 32, 33, 34, 35, 36, 37, 38, 40, 0, 0, 0]);
++        assert_eq!(PAGE_IDS[8], [31, 32, 33, 34, 35, 36, 37, 41, 0, 0, 0, 0]);
++        assert_eq!(PAGE_IDS[15], [31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 0]);
++        assert_eq!(PAGE_IDS[31], [31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]);
+     }
+ 
+     #[test]
 diff --git a/crates/equicord-loader/src/components/settings/tabs/plugins.rs b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
 index ba21510..6fe6fd2 100644
 --- a/crates/equicord-loader/src/components/settings/tabs/plugins.rs
@@ -2096,7 +2120,7 @@ index 33a53d4..572f2bb 100644
      static REQUESTED: Mutex<Option<HashMap<String, Loaded>>> = Mutex::new(None);
      let mut requested = REQUESTED.lock().unwrap_or_else(|err| err.into_inner());
 diff --git a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
-index 0d29d7b..81729b8 100644
+index 0d29d7b..b93a8b5 100644
 --- a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 +++ b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 @@ -26,6 +26,7 @@ pub(crate) mod tabs;
@@ -2117,7 +2141,7 @@ index 0d29d7b..81729b8 100644
 +#[cfg(all(target_arch = "x86_64", windows))]
 +extern "C-unwind" fn modal_scope_detour(out: *mut u8, card: usize, a: usize, b: usize, cx: usize) -> *mut u8 {
 +    // SAFETY: set before the entry is patched.
-+    let original: About = unsafe { core::mem::transmute(MODAL_SCOPE_TRAMP.load(Ordering::Acquire)) };
++    let original: Body = unsafe { core::mem::transmute(MODAL_SCOPE_TRAMP.load(Ordering::Acquire)) };
 +    let user = card_user(card);
 +    let previous_user = SCOPE_USER.swap(user, Ordering::Relaxed);
 +    let previous_sidebar = SCOPE_SIDE_BAR.swap(false, Ordering::Relaxed);
