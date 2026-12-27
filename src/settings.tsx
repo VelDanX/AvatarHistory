@@ -146,6 +146,18 @@ export const settings = definePluginSettings({
             pollSettingsChanged();
         },
     },
+    downloadResolution: {
+        type: OptionType.SELECT,
+        options: [
+            { label: "All (original resolution)", value: "all", default: true },
+            { label: "1024×1024", value: "1024" },
+            { label: "512×512", value: "512" },
+            { label: "256×256", value: "256" },
+            { label: "128×128", value: "128" },
+            { label: "64×64", value: "64" },
+        ],
+        description: "Resolution used when downloading avatars (lightbox and gallery). All keeps the original stored/CDN resolution; a fixed size requests the matching Discord CDN size",
+    },
     pollIntervalMode: {
         type: OptionType.SELECT,
         options: [

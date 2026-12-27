@@ -61,6 +61,7 @@ Equicord userplugin that passively records avatar changes and lets you browse th
 | Setting | Default | Description |
 | ------- | ------- | ----------- |
 | hideSettingsTab | ✘ | Hide the separate AvatarHistory tab in Equicord settings. All settings stay reachable from the plugin card in Plugins |
+| downloadResolution | All | Resolution used when downloading avatars (lightbox and gallery): All (original), 1024×1024, 512×512, 256×256, 128×128 or 64×64. Fixed sizes downscale the local copy when available and otherwise request the matching Discord CDN size |
 | trackedOverview | — | Live overview of tracked users: count, list with source badges, copyable user IDs, per-user remove buttons |
 | transfer | — | **Export all history (JSON)** and **Import (JSON)**: the whole history of every tracked user, one file. Local image copies are embedded on export and restored on import (only embedded `data:image/*` payloads, bounded file/record counts). Also shows history/copy/object-URL usage against the configured limits |
 | cacheBudgetMegabytes | 512 | Total storage budget for local avatar copies, in MB (32–4096). When reached, new copies are skipped; existing copies and all history records stay |
@@ -246,6 +247,7 @@ refactor cannot break the rest of the plugin.
 | Настройка | По умолчанию | Описание |
 | --------- | ------------ | -------- |
 | hideSettingsTab | ✘ | Скрыть отдельную вкладку AvatarHistory в настройках. Все настройки остаются в карточке плагина в Plugins |
+| downloadResolution | All | Разрешение при сохранении аватаров (лайтбокс и галерея): All (оригинал), 1024×1024, 512×512, 256×256, 128×128 или 64×64. Фиксированный размер уменьшает локальную копию, если она есть, иначе запрашивает соответствующий размер у CDN Discord |
 | trackedOverview | — | Живой обзор отслеживаемых: количество, список с бейджами источника, копируемые UserID, кнопки удаления каждого пользователя |
 | transfer | — | **Export all history (JSON)** и **Import (JSON)**: вся история всех отслеживаемых, одним файлом. Локальные копии картинок встраиваются при экспорте и восстанавливаются при импорте (только встроенные `data:image/*`, с ограничениями размера файла и числа записей). Также показывает записи, копии и object URL относительно настроенных лимитов |
 | cacheBudgetMegabytes | 512 | Общий бюджет хранения локальных копий аватаров, МБ (32–4096). При достижении новые копии не сохраняются; существующие копии и все записи истории остаются |

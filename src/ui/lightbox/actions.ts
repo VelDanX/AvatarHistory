@@ -25,6 +25,8 @@ import {
     recordAvatarSeen
 } from "../../store";
 import { recordCdnSize } from "../useAvatarImage";
+import { buildAvatarUrlFallbacks } from "../../cdnUrl";
+import { settings } from "../../settings";
 
 const log = new Logger("AvatarHistory");
 
@@ -43,8 +45,53 @@ function saveBlobFile(file: File): void {
     }, 30_000);
 }
 
+/** Fixed download resolution from the setting, or null for "All" (original). */
+export function downloadSizeFor(rec: AvatarRecord): number | null {
+    const raw = settings.store.downloadResolution;
+    if (!raw || raw === "all") return null;
+    const size = Number(raw);
+    if (!Number.isFinite(size) || size <= 0) return null;
+    return recordCdnSize(rec, size);
+}
+
+async function fetchAvatarBlobAtSize(userId: string, rec: AvatarRecord, size: number): Promise<Blob | null> {
+    const formats = [rec.format, ...(["png", "webp", "gif"] as const).filter(f => f !== rec.format)];
+    for (const format of formats) {
+        const urls = buildAvatarUrlFallbacks(userId, rec.hash, format, rec.avatarId, [size]);
+        for (const url of urls) {
+            try {
+                const res = await fetch(url);
+                if (!res.ok) continue;
+                const blob = await res.blob();
+                if (blob.size > 0) return blob;
+            } catch {
+                // try the next candidate
+            }
+        }
+    }
+    return null;
+}
+
 export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<void> {
     try {
+        const username = UserStore.getUser(userId)?.username ?? userId;
+        const filename = `avatar-${username}-${moment(rec.timestamp).format("YYYY-MM-DD")}-${rec.hash}`;
+        const target = downloadSizeFor(rec);
+        if (target !== null) {
+            // Discord resizes every format itself, so a GIF stays animated and
+            // the format never changes. No local canvas resampling: that would
+            // flatten animation and relabel still formats.
+            const sized = await fetchAvatarBlobAtSize(userId, rec, target);
+            if (sized) {
+                const ext = sized.type === "image/gif" ? "gif" : sized.type === "image/webp" ? "webp" : "png";
+                saveBlobFile(new File([sized], `${filename}.${ext}`, { type: sized.type || `image/${ext}` }));
+                showToast({ text: "Avatar downloaded", variant: "success" });
+                return;
+            }
+            // A replaced avatar only keeps some CDN variants. Fall back to the
+            // stored copy at its own size instead of failing.
+            showToast({ text: "Requested size unavailable, saving the original", variant: "warning" });
+        }
         const blob = await fetchAvatarBlob(userId, rec);
         const mime = (blob?.type ?? "").toLowerCase().split(";")[0].trim();
         const format = mime === "image/gif"
@@ -62,7 +109,7 @@ export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise
         }
         saveBlobFile(new File(
             [blob],
-            `avatar-${UserStore.getUser(userId)?.username ?? userId}-${moment(rec.timestamp).format("YYYY-MM-DD")}-${rec.hash}.${format}`,
+            `${filename}.${format}`,
             { type: `image/${format}` }
         ));
         showToast({ text: "Avatar downloaded", variant: "success" });
