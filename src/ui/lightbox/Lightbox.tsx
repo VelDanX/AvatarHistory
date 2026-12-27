@@ -517,8 +517,9 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     const cdnUrl = buildAvatarUrl(userId, rec.hash, rec.format, recordCdnSize(rec, STAGE_SIZES[0]), rec.avatarId);
     const off = date.utcOffset();
     const tz = `${off < 0 ? "-" : "+"}${Math.floor(Math.abs(off) / 60)}${Math.abs(off) % 60 ? `:${String(Math.abs(off) % 60).padStart(2, "0")}` : ""}`;
-    const owner = UserStore.getUser(userId);
-    const ownerName = owner?.globalName ?? owner?.username ?? userId;
+    const owner = UserStore.getUser(userId) ?? UserStore.getCurrentUser();
+    const ownUser = owner?.id === userId ? owner : undefined;
+    const ownerName = ownUser?.globalName ?? ownUser?.username ?? "Unknown user";
     let ownerAvatar = "";
     try {
         ownerAvatar = owner?.avatar
