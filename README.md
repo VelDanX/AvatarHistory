@@ -36,7 +36,7 @@ uses the `equicord` bridge for storage, images, REST and gateway events.
 - Fullscreen lightbox: navigate with arrows or the thumbnail rail, download, copy URL, delete, "remember current avatar", and set one of your saved avatars (or a locally picked image) as your profile picture with a movable/resizable crop square; animated avatars need Nitro
 - Info pill shows the record date/time with UTC offset, dimensions, image format and file/payload size, plus the live zoom percentage
 - Local copies on disk (`equicord.blobs`, ≤ 10 MB each, within a configurable total cache budget) are saved when an avatar is seen and stay viewable offline or after the CDN drops it; older records without a copy are repaired when opened. Settings display current storage usage and stop adding new copies once the budget is reached; history records themselves are never removed by it
-- Export / import history as JSON from the settings tab (local copies are embedded for records that have one)
+- Export / import history as a zip archive from the settings tab (records manifest + stored image files; Rust builds and unpacks it natively, so large archives never pass through JS)
 - Auto-purge of your own records that no longer resolve on the CDN (at startup and on manual sync)
 - Dedicated **AvatarHistory** settings tab with the paged gallery, storage bar, tracked users overview, export/import and plugin settings; can be hidden with the `hideSettingsTab` setting (default off) while keeping all settings accessible from the plugin card in Plugins
 
@@ -78,6 +78,7 @@ The dedicated **AvatarHistory** tab (settings sidebar → AvatarHistory) contain
 | Setting | Default | Description |
 | ------- | ------- | ----------- |
 | `hideSettingsTab` | ✘ | Hide the separate AvatarHistory tab in settings. All settings stay reachable from the plugin card in Plugins |
+| `downloadResolution` | All | Resolution used when downloading avatars (lightbox and gallery): All (original), 1024×1024, 512×512, 256×256, 128×128 or 64×64. Fixed sizes downscale the local copy when available and otherwise request the matching Discord CDN size |
 | `cacheBudgetMegabytes` | 512 | Total storage budget for local avatar copies, in MB (32–4096). When reached, new copies are skipped; existing copies and all history records stay |
 | `downloadConcurrency` | 3 | Maximum simultaneous avatar image downloads (1–8). Lower is gentler on network/CPU; higher fills a large history faster |
 | `objectUrlCacheLimit` | 64 | How many recently viewed avatar image data URLs stay cached in memory (8–512). Keeps Set avatar/export fast without re-reading disk |
@@ -181,9 +182,9 @@ Older stores are migrated on first start (the flat record map and the
 intermediate `{version, users}` shape are both accepted), then rewritten once
 in the current format.
 
-JSON import accepts only embedded `data:image/{png,gif,webp}` payloads and
-ignores unknown fields, future timestamps and unsafe avatar IDs. Limits:
-256 MB file, 100,000 records and 10,000 users; arbitrary URLs are never fetched.
+Archive import accepts only image files with PNG/GIF/WebP headers, ignores
+unknown fields, future timestamps and unsafe avatar IDs. Limits: 1 GB archive,
+100,000 records and 10,000 users; arbitrary URLs are never fetched.
 
 ## Equicord-2 host notes
 
@@ -241,7 +242,7 @@ avatarHistory/
 │   │   ├── types.ts                # Data keys and types (AvatarRecord, UserHistory, sameHash)
 │   │   ├── history.ts              # History + lastSeenAt, migration, tracked users, subscriptions
 │   │   ├── blobs.ts                # Local copies via equicord.blobs, budgets, data URLs, paths
-│   │   └── transfer.ts             # History export / import to JSON
+│   │   └── transfer.ts             # History export / import archive (zip)
 │   │
 │   ├── sync/                       # Syncing with Discord and the CDN
 │   │   ├── bgSync.ts               # Background re-check: intervals, stagger, 429 backoff
@@ -324,8 +325,7 @@ storage refactor cannot break the rest of the plugin.
   записи без копии докачиваются при открытии. Блок настроек показывает
   текущее использование хранилища и перестаёт добавлять новые копии при
   достижении бюджета; сами записи истории при этом не удаляются
-- Экспорт / импорт истории в JSON из вкладки настроек (данные картинок
-  встраиваются для записей, у которых есть локальная копия)
+- Экспорт / импорт истории zip-архивом из вкладки настроек (манифест записей + файлы картинок; Rust собирает и распаковывает архив нативно, поэтому большие архивы не проходят через JS)
 - Автоочистка собственных записей, которых больше нет на CDN (при старте и при
   ручном синке)
 - Отдельная вкладка **AvatarHistory** в настройках с галереей, индикатором
@@ -387,6 +387,7 @@ Set avatar находятся в той же панели, а во время з
 | Настройка | По умолчанию | Описание |
 | --------- | ------------ | -------- |
 | `hideSettingsTab` | ✘ | Скрыть отдельную вкладку AvatarHistory в настройках. Все настройки остаются в карточке плагина в Plugins |
+| `downloadResolution` | All | Разрешение при сохранении аватаров (лайтбокс и галерея): All (оригинал), 1024×1024, 512×512, 256×256, 128×128 или 64×64. Фиксированный размер уменьшает локальную копию, если она есть, иначе запрашивает соответствующий размер у CDN Discord |
 | `cacheBudgetMegabytes` | 512 | Общий бюджет хранения локальных копий аватаров, МБ (32–4096). При достижении новые копии не сохраняются; существующие копии и все записи истории остаются |
 | `downloadConcurrency` | 3 | Максимум одновременных загрузок изображений аватаров (1–8). Меньше — бережнее к сети и CPU; больше — быстрее наполняет большую историю |
 | `objectUrlCacheLimit` | 64 | Сколько недавно просмотренных data URL аватаров остаются в памяти (8–512). Ускоряет Set avatar и экспорт без повторного чтения диска |
@@ -491,9 +492,9 @@ Equicord-2 запускает JS плагинов в QuickJS: плагин оп�
 записей, и промежуточная форма `{version, users}`), после чего один раз
 переписываются в актуальном формате.
 
-Импорт JSON принимает только встроенные `data:image/{png,gif,webp}`, игнорирует
-неизвестные поля, будущие timestamp и небезопасные avatar ID. Лимиты: файл
-256 МБ, 100 000 записей и 10 000 пользователей; произвольные URL никогда не
+Импорт архива принимает только картинки с заголовками PNG/GIF/WebP, игнорирует
+неизвестные поля, будущие timestamp и небезопасные avatar ID. Лимиты: архив
+1 ГБ, 100 000 записей и 10 000 пользователей; произвольные URL никогда не
 загружаются.
 
 ## Особенности хоста Equicord-2
@@ -551,7 +552,7 @@ avatarHistory/
 │   │   ├── types.ts                # Ключи и типы (AvatarRecord, UserHistory, sameHash)
 │   │   ├── history.ts              # История + lastSeenAt, миграция, отслеживаемые, подписки
 │   │   ├── blobs.ts                # Локальные копии через equicord.blobs, бюджеты, data URL, пути
-│   │   └── transfer.ts             # Экспорт / импорт истории в JSON
+│   │   └── transfer.ts             # Экспорт / импорт истории архивом (zip)
 │   │
 │   ├── sync/                       # Синхронизация с Discord и CDN
 │   │   ├── bgSync.ts               # Фоновая перепроверка: интервалы, stagger, backoff при 429

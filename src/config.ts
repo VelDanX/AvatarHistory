@@ -27,7 +27,7 @@ export const BLOB_FETCH_SIZES = [1024, 512, 256];
 
 /** Import limits: a local file must not be able to exhaust memory or fill the
  *  history with an unbounded number of records. */
-export const IMPORT_MAX_FILE_BYTES = 256 * 1024 * 1024;
+export const IMPORT_MAX_FILE_BYTES = 1024 * 1024 * 1024;
 export const IMPORT_MAX_USERS = 10_000;
 export const IMPORT_MAX_RECORDS = 100_000;
 /** Earliest timestamp accepted from an imported record. */

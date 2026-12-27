@@ -35,7 +35,7 @@ export function renderTransfer(): Equicord.UiNode {
                     {
                         type: "button",
                         id: "avh-transfer-export",
-                        label: transferBusy === "export" ? "Exporting…" : "Export all history (JSON)",
+                        label: transferBusy === "export" ? "Exporting…" : "Export all history (archive)",
                         variant: "secondary",
                         action: "export",
                         disabled: transferBusy !== null
@@ -43,7 +43,7 @@ export function renderTransfer(): Equicord.UiNode {
                     {
                         type: "button",
                         id: "avh-transfer-import",
-                        label: "Import (JSON)",
+                        label: "Import (archive)",
                         variant: "secondary",
                         action: "import",
                         disabled: transferBusy !== null

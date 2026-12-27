@@ -221,12 +221,45 @@ export async function applyLocalCroppedAvatar(key: string, name: string, crop: A
     }
 }
 
+/** Fixed download resolution from the setting, or null for "All" (original). */
+export function downloadSizeFor(rec: AvatarRecord): number | null {
+    const raw = settings.store.downloadResolution;
+    if (!raw || raw === "all") return null;
+    const size = Number(raw);
+    if (!Number.isFinite(size) || size <= 0) return null;
+    return recordCdnSize(rec, size);
+}
+
+/** Downloads the CDN copy at the configured size. Discord resizes every
+ *  format itself, so a GIF stays animated and a PNG stays a PNG. */
+async function downloadAtSize(userId: string, rec: AvatarRecord, size: number, filename: string): Promise<boolean> {
+    const formats = [rec.format, ...(["png", "webp", "gif"] as const).filter(f => f !== rec.format)];
+    for (const format of formats) {
+        const urls = buildAvatarUrlFallbacks(userId, rec.hash, format, rec.avatarId, [size]);
+        for (const url of urls) {
+            const named = filename.replace(/\.[a-z0-9]+$/i, `.${format}`);
+            if (downloadToDownloads?.(url, named)) return true;
+        }
+    }
+    return false;
+}
+
 export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<void> {
     const user = resolveKnownUser(userId);
     const username = user?.username ?? userId;
     const date = new Date(rec.timestamp);
     const filename = `avatar-${username}-${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}-${rec.hash}.${rec.format}`;
     try {
+        const target = downloadSizeFor(rec);
+        if (target !== null) {
+            if (await downloadAtSize(userId, rec, target, filename)) {
+                toast("Avatar downloaded", "success");
+                return;
+            }
+            // The CDN no longer serves that size (a replaced avatar only keeps
+            // some variants). Fall back to the stored copy at its own size.
+            toast("Requested size unavailable, saving the original", "warning");
+        }
         if (!hasLocalBlob(userId, rec)) await ensureAvatarBlob(userId, rec).catch(() => false);
         if (hasLocalBlob(userId, rec)) {
             const hostBlobs = (globalThis as any).equicord?.blobs;

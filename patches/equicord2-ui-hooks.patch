@@ -116,8 +116,299 @@ index 25fc2ab..e5f3888 100644
                  onAction?: (action: string, value?: string, pointer?: Pick<Equicord.SurfacePointerEvent, "clientX" | "clientY">) => void;
                  onClose?: () => void;
              }): Equicord.CustomModalHandle;
+diff --git a/crates/equicord-loader/src/bridge/archive.rs b/crates/equicord-loader/src/bridge/archive.rs
+new file mode 100644
+index 0000000..147723c
+--- /dev/null
++++ b/crates/equicord-loader/src/bridge/archive.rs
+@@ -0,0 +1,285 @@
++//! Native avatar-history archive (zip):
++//! - `history.json` — record manifest (users + optional original export fields)
++//! - `blobs/<userId>/<hash>.<format>` — the stored avatar bytes, copied on disk
++//!
++//! The archive is read and written in Rust, so no image ever crosses the JS
++//! boundary as base64 and QuickJS memory never holds the archive contents.
++
++use std::io::Write;
++
++use serde_json::{Value, json};
++
++const MANIFEST_NAME: &str = "history.json";
++const BLOB_PREFIX: &str = "blobs/";
++
++fn crc32(data: &[u8]) -> u32 {
++    crate::patches::auto_zipper::crc32(0, data)
++}
++
++/// Builds an archive from a JS manifest (`{version, exportedAt, users}`).
++/// Every record with `hasBlob` gets its on-disk blob bytes added when present.
++pub(super) fn build_archive(owner: &str, manifest_json: &str) -> Result<Vec<u8>, String> {
++    let manifest: Value = serde_json::from_str(manifest_json).map_err(|err| err.to_string())?;
++    let users = manifest
++        .get("users")
++        .and_then(Value::as_object)
++        .ok_or("archive manifest has no users")?;
++    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
++    let mut base = manifest;
++    if let Some(map) = base.get_mut("users").and_then(Value::as_object_mut) {
++        for (user_id, records) in map.iter_mut() {
++            let Some(list) = records.as_array_mut() else { continue };
++            for record in list {
++                if record.get("hasBlob").and_then(Value::as_bool) != Some(true) {
++                    continue;
++                }
++                let Some(hash) = record.get("hash").and_then(Value::as_str) else { continue };
++                let format = record.get("format").and_then(Value::as_str).unwrap_or("png");
++                let key = format!("{user_id}/{}.{}", hash.to_lowercase(), format);
++                let Some(path) = super::blob_storage_path(owner, &key) else { continue };
++                let Ok(bytes) = std::fs::read(&path) else {
++                    // The metadata says there is a copy but the file is gone:
++                    // mark it honestly instead of exporting a dangling claim.
++                    record["hasBlob"] = Value::Bool(false);
++                    continue;
++                };
++                let dims = image_dims(&bytes);
++                if let Some((width, height)) = dims {
++                    record["width"] = json!(width);
++                    record["height"] = json!(height);
++                }
++                record["size"] = json!(bytes.len());
++                entries.push((format!("{BLOB_PREFIX}{key}"), bytes));
++            }
++        }
++    }
++    let manifest_bytes = serde_json::to_vec(&base).map_err(|err| err.to_string())?;
++    entries.insert(0, (MANIFEST_NAME.to_owned(), manifest_bytes));
++    Ok(crate::patches::auto_zipper::zip(&entries, 6))
++}
++
++/// Writes an archive to `path`.
++pub(super) fn save_archive(owner: &str, path: &std::path::Path, manifest_json: &str) -> Result<(), String> {
++    let bytes = build_archive(owner, manifest_json)?;
++    let mut file = std::fs::File::create(path).map_err(|err| err.to_string())?;
++    file.write_all(&bytes).map_err(|err| err.to_string())?;
++    file.flush().map_err(|err| err.to_string())
++}
++
++struct Entry {
++    name: String,
++    method: u16,
++    compressed: usize,
++    uncompressed: usize,
++    offset: usize,
++}
++
++fn read_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
++    let mut entries = Vec::new();
++    let mut at = 0usize;
++    while at + 4 <= bytes.len() {
++        let signature = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
++        if signature != 0x0403_4b50 {
++            break;
++        }
++        if at + 30 > bytes.len() {
++            return Err("archive header is truncated".to_owned());
++        }
++        let method = u16::from_le_bytes(bytes[at + 8..at + 10].try_into().unwrap());
++        let compressed = u32::from_le_bytes(bytes[at + 18..at + 22].try_into().unwrap()) as usize;
++        let uncompressed = u32::from_le_bytes(bytes[at + 22..at + 26].try_into().unwrap()) as usize;
++        let name_len = u16::from_le_bytes(bytes[at + 26..at + 28].try_into().unwrap()) as usize;
++        let extra_len = u16::from_le_bytes(bytes[at + 28..at + 30].try_into().unwrap()) as usize;
++        let name_start = at + 30;
++        let name_end = name_start.checked_add(name_len).ok_or("archive name overflow")?;
++        if name_end > bytes.len() {
++            return Err("archive name is truncated".to_owned());
++        }
++        let name = String::from_utf8(bytes[name_start..name_end].to_vec()).map_err(|err| err.to_string())?;
++        let data_start = name_end.checked_add(extra_len).ok_or("archive extra overflow")?;
++        let data_end = data_start.checked_add(compressed).ok_or("archive data overflow")?;
++        if data_end > bytes.len() {
++            return Err("archive data is truncated".to_owned());
++        }
++        entries.push(Entry {
++            name,
++            method,
++            compressed,
++            uncompressed,
++            offset: data_start,
++        });
++        at = data_end;
++    }
++    Ok(entries)
++}
++
++fn read_entry_bytes(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, String> {
++    let raw = &bytes[entry.offset..entry.offset + entry.compressed];
++    match entry.method {
++        0 => Ok(raw.to_vec()),
++        8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, entry.uncompressed.max(1))
++            .map_err(|err| format!("archive entry {}: {err:?}", entry.name)),
++        other => Err(format!("archive entry {}: unsupported method {other}", entry.name)),
++    }
++}
++
++/// Reads an archive at `path`: stores every `blobs/<key>` file into the
++/// plugin's blob storage and returns the manifest (`users` + `blobs` map of
++/// key -> `{size, width, height, format}`) for JS to merge into its history.
++pub(super) fn read_archive(owner: &str, path: &std::path::Path) -> Result<Value, String> {
++    let bytes = std::fs::read(path).map_err(|err| err.to_string())?;
++    if bytes.len() > 1024 << 20 {
++        return Err("archive is too large".to_owned());
++    }
++    let entries = read_entries(&bytes)?;
++    let manifest_entry = entries
++        .iter()
++        .find(|entry| entry.name == MANIFEST_NAME)
++        .ok_or("archive has no history manifest")?;
++    let manifest_bytes = read_entry_bytes(&bytes, manifest_entry)?;
++    let mut manifest: Value = serde_json::from_slice(&manifest_bytes).map_err(|err| err.to_string())?;
++    if !manifest.get("users").is_some_and(Value::is_object) {
++        return Err("archive manifest has no users".to_owned());
++    }
++    let mut present = serde_json::Map::new();
++    let mut pending: Vec<(String, Vec<u8>)> = Vec::new();
++    for entry in entries.iter().filter(|entry| entry.name.starts_with(BLOB_PREFIX)) {
++        let key = &entry.name[BLOB_PREFIX.len()..];
++        let Some(target) = super::blob_storage_path(owner, key) else { continue };
++        let data = read_entry_bytes(&bytes, entry)?;
++        let Some((width, height)) = image_dims(&data) else { continue };
++        pending.push((target.to_string_lossy().into_owned(), data));
++        let size = pending.last().map_or(0, |(_, d)| d.len());
++        // JS manifest keys use `userId:hash` like the legacy JSON export.
++        let mut parts = key.splitn(2, '/');
++        let (Some(user), Some(rest)) = (parts.next(), parts.next()) else { continue };
++        let file = rest.rsplit('/').next().unwrap_or(rest);
++        let hash = file.split('.').next().unwrap_or(file).to_lowercase();
++        present.insert(
++            format!("{user}:{hash}"),
++            json!({ "key": key, "size": size, "width": width, "height": height }),
++        );
++    }
++    // Only persist blob files after every entry parsed, so a corrupt archive
++    // leaves no partial copies behind.
++    for (target, data) in pending {
++        let path = std::path::PathBuf::from(target);
++        if let Some(parent) = path.parent() {
++            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
++        }
++        let tmp = path.with_extension("tmp");
++        std::fs::write(&tmp, &data).map_err(|err| err.to_string())?;
++        std::fs::rename(&tmp, &path).map_err(|err| err.to_string())?;
++    }
++    manifest["blobs"] = Value::Object(present);
++    Ok(manifest)
++}
++
++/// Reads intrinsic dimensions from PNG/GIF/WebP/JPEG headers.
++pub(super) fn image_dims(bytes: &[u8]) -> Option<(u32, u32)> {
++    let big = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
++    let short = |at: usize| Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
++    let little = |at: usize, len: usize| {
++        let bytes = bytes.get(at..at + len)?;
++        Some(bytes.iter().rev().fold(0u32, |n, &byte| n << 8 | u32::from(byte)))
++    };
++    let (width, height) = match bytes {
++        [0x89, b'P', b'N', b'G', ..] => (big(16)?, big(20)?),
++        [b'G', b'I', b'F', ..] => (little(6, 2)?, little(8, 2)?),
++        [b'R', b'I', b'F', b'F', ..] if bytes.get(12..16) == Some(b"VP8X") => (little(24, 3)? + 1, little(27, 3)? + 1),
++        [b'R', b'I', b'F', b'F', ..] if bytes.get(12..16) == Some(b"VP8 ") => {
++            (little(26, 2)? & 0x3fff, little(28, 2)? & 0x3fff)
++        }
++        [b'R', b'I', b'F', b'F', ..] if bytes.get(12..16) == Some(b"VP8L") => {
++            let bits = little(21, 4)?;
++            ((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1)
++        }
++        [0xff, 0xd8, ..] => {
++            let mut at = 2;
++            loop {
++                let marker = short(at)?;
++                if matches!(marker, 0xffc0..=0xffcf) && !matches!(marker, 0xffc4 | 0xffc8 | 0xffcc) {
++                    break (short(at + 7)?.into(), short(at + 5)?.into());
++                }
++                at += 2 + usize::from(short(at + 2)?);
++            }
++        }
++        _ => return None,
++    };
++    (width > 0 && height > 0).then_some((width, height))
++}
++
++
++/// Exports the current history as an archive: shows a save dialog, writes the
++/// zip, and resolves `{cancelled:true}` or `{saved:true, path}`.
++pub(super) fn export_dialog(owner: &str, id: u32, manifest_json: &str, default_name: &str) {
++    let plugin = owner.to_owned();
++    let manifest_json = manifest_json.to_owned();
++    let default_name = default_name.to_owned();
++    std::thread::spawn(move || {
++        let payload = match crate::components::settings::tabs::backup_restore::save_path(&default_name) {
++            None => json!({ "file": true, "cancelled": true }),
++            Some(path) => match save_archive(&plugin, &path, &manifest_json) {
++                Ok(()) => json!({ "file": true, "saved": true, "path": path.to_string_lossy() }),
++                Err(err) => json!({ "file": true, "error": err }),
++            },
++        };
++        super::send(super::Task::Settled {
++            plugin,
++            id,
++            json: payload.to_string(),
++        });
++    });
++}
++
++/// Shows an open dialog, imports the chosen archive into blob storage and
++/// answers with its manifest (users + blobs metadata).
++pub(super) fn import_dialog(owner: &str, id: u32) {
++    let plugin = owner.to_owned();
++    std::thread::spawn(move || {
++        let payload = match crate::components::settings::tabs::backup_restore::pick_paths(&["zip".to_owned()], false)
++            .into_iter()
++            .next()
++        {
++            None => json!({ "file": true, "cancelled": true }),
++            Some(path) => match read_archive(&plugin, &path) {
++                Ok(manifest) => json!({ "file": true, "manifest": manifest }),
++                Err(err) => json!({ "file": true, "error": err }),
++            },
++        };
++        super::send(super::Task::Settled {
++            plugin,
++            id,
++            json: payload.to_string(),
++        });
++    });
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn archive_round_trips_manifest_and_blob_files() {
++        // 1x1 PNG
++        let png: Vec<u8> = vec![
++            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89,
++        ];
++        assert_eq!(image_dims(&png), Some((1, 1)));
++        let key = "123456789012345678/abc.png";
++        let path = super::super::blob_storage_path("AvatarHistory", key).unwrap();
++        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
++        std::fs::write(&path, &png).unwrap();
++        let manifest = r#"{"version":1,"users":{"123456789012345678":[{"hash":"abc","timestamp":1,"format":"png","size":0,"hasBlob":true,"width":0,"height":0}]}}"#;
++        let archive = build_archive("AvatarHistory", manifest).unwrap();
++        let tmp = std::env::temp_dir().join(format!("avh-test-{}.zip", std::process::id()));
++        std::fs::write(&tmp, &archive).unwrap();
++        let read = read_archive("AvatarHistory", &tmp).unwrap();
++        let _ = std::fs::remove_file(&tmp);
++        assert_eq!(read["users"][0]["records"].as_array().map(Vec::len), None);
++        let record = &read["users"]["123456789012345678"][0];
++        assert_eq!(record["width"], json!(1));
++        assert_eq!(record["size"], json!(png.len()));
++        assert_eq!(read["blobs"]["123456789012345678:abc"]["width"], json!(1));
++    }
++}
 diff --git a/crates/equicord-loader/src/bridge/engine.rs b/crates/equicord-loader/src/bridge/engine.rs
-index 9d14002..559aa11 100644
+index 9d14002..6f60fc6 100644
 --- a/crates/equicord-loader/src/bridge/engine.rs
 +++ b/crates/equicord-loader/src/bridge/engine.rs
 @@ -1,5 +1,6 @@
@@ -135,35 +426,7 @@ index 9d14002..559aa11 100644
  use super::prelude_bytecode::PreludeBytecode;
  use super::{MetaEntry, Source, Task};
  use crate::api::gateway::Verdict;
-@@ -74,6 +76,27 @@ fn meta_hash(code: &str) -> u64 {
-     fnv1a_64(*PRELUDE_HASH, code.as_bytes())
- }
- 
-+fn blob_path(owner: &str, key: &str) -> Option<PathBuf> {
-+    let component = |part: &str| {
-+        !part.is_empty()
-+            && part != "."
-+            && part != ".."
-+            && !part.starts_with('.')
-+            && part.len() <= 128
-+            && part
-+                .bytes()
-+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-+    };
-+    if !component(owner) || key.is_empty() || key.len() > 256 {
-+        return None;
-+    }
-+    let parts: Vec<&str> = key.split('/').collect();
-+    if parts.len() > 4 || !parts.iter().all(|part| component(part)) {
-+        return None;
-+    }
-+    Some(crate::home().join("plugins-data").join("avatars").join(owner).join(key))
-+}
-+
- fn host_object<'js>(ctx: &Ctx<'js>, shared: &Arc<Shared>, name: &str) -> rquickjs::Result<Object<'js>> {
-     let host = Object::new(ctx.clone())?;
-     host.set(
-@@ -172,6 +195,110 @@ fn host_object<'js>(ctx: &Ctx<'js>, shared: &Arc<Shared>, name: &str) -> rquickj
+@@ -172,6 +174,124 @@ fn host_object<'js>(ctx: &Ctx<'js>, shared: &Arc<Shared>, name: &str) -> rquickj
          "writeStorage",
          Function::new(ctx.clone(), move |json: String| host::write_storage(&owner, &json))?,
      )?;
@@ -176,7 +439,7 @@ index 9d14002..559aa11 100644
 +                use std::sync::atomic::{AtomicU64, Ordering};
 +                static BLOB_TMP: AtomicU64 = AtomicU64::new(0);
 +                let result: Result<serde_json::Value, String> = (|| {
-+                    let path = blob_path(&owner, &key).ok_or_else(|| "invalid blob key".to_owned())?;
++                    let path = super::blob_storage_path(&owner, &key).ok_or_else(|| "invalid blob key".to_owned())?;
 +                    match op.as_str() {
 +                        "write" => {
 +                            if data.len() > 24 * 1024 * 1024 {
@@ -271,10 +534,24 @@ index 9d14002..559aa11 100644
 +            },
 +        )?,
 +    )?;
++    let owner = name.to_owned();
++    host.set(
++        "exportArchive",
++        Function::new(ctx.clone(), move |id: u32, manifest: String, default_name: String| {
++            super::archive::export_dialog(&owner, id, &manifest, &default_name);
++        })?,
++    )?;
++    let owner = name.to_owned();
++    host.set(
++        "importArchive",
++        Function::new(ctx.clone(), move |id: u32| {
++            super::archive::import_dialog(&owner, id);
++        })?,
++    )?;
      let state = shared.clone();
      host.set(
          "requestId",
-@@ -469,6 +596,14 @@ fn host_object<'js>(ctx: &Ctx<'js>, shared: &Arc<Shared>, name: &str) -> rquickj
+@@ -469,6 +589,14 @@ fn host_object<'js>(ctx: &Ctx<'js>, shared: &Arc<Shared>, name: &str) -> rquickj
              })?,
          )?;
      }
@@ -330,10 +607,42 @@ index df55f49..e08186f 100644
              let updated = false;
              json!({ "ok": updated, "id": id })
 diff --git a/crates/equicord-loader/src/bridge/mod.rs b/crates/equicord-loader/src/bridge/mod.rs
-index b134afa..988a29e 100644
+index b134afa..bab9126 100644
 --- a/crates/equicord-loader/src/bridge/mod.rs
 +++ b/crates/equicord-loader/src/bridge/mod.rs
-@@ -290,11 +290,14 @@ pub(crate) fn toolbox_rows(plugin: &plugins::Plugin) -> Arc<[ToolboxRow]> {
+@@ -3,7 +3,31 @@ mod engine;
+ #[cfg(not(feature = "quickjs"))]
+ #[path = "stardust.rs"]
+ mod engine;
++#[cfg(feature = "quickjs")]
++mod archive;
+ mod host;
++/// Path of a plugin blob file: `<home>/plugins-data/avatars/<owner>/<key>`.
++pub(super) fn blob_storage_path(owner: &str, key: &str) -> Option<PathBuf> {
++    let component = |part: &str| {
++        !part.is_empty()
++            && part != "."
++            && part != ".."
++            && !part.starts_with('.')
++            && part.len() <= 128
++            && part
++                .bytes()
++                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
++    };
++    if !component(owner) || key.is_empty() || key.len() > 256 {
++        return None;
++    }
++    let parts: Vec<&str> = key.split('/').collect();
++    if parts.len() > 4 || !parts.iter().all(|part| component(part)) {
++        return None;
++    }
++    Some(crate::home().join("plugins-data").join("avatars").join(owner).join(key))
++}
++
+ #[cfg(feature = "quickjs")]
+ mod prelude_bytecode;
+ #[cfg(not(feature = "quickjs"))]
+@@ -290,11 +314,14 @@ pub(crate) fn toolbox_rows(plugin: &plugins::Plugin) -> Arc<[ToolboxRow]> {
          .unwrap_or_default()
  }
  
@@ -350,10 +659,10 @@ index b134afa..988a29e 100644
  
  #[cfg(windows)]
 diff --git a/crates/equicord-loader/src/bridge/prelude.js b/crates/equicord-loader/src/bridge/prelude.js
-index 19be3b4..9558f09 100644
+index 19be3b4..8f0e9d7 100644
 --- a/crates/equicord-loader/src/bridge/prelude.js
 +++ b/crates/equicord-loader/src/bridge/prelude.js
-@@ -319,6 +319,33 @@
+@@ -319,6 +319,47 @@
          },
      });
  
@@ -382,12 +691,26 @@ index 19be3b4..9558f09 100644
 +            const res = JSON.parse(host.blobOp("saveToDownloads", String(key), String(filename ?? "")));
 +            return Boolean(res.ok);
 +        },
++        exportArchive(manifestJson, defaultName) {
++            return new Promise((resolve, reject) => {
++                const id = host.requestId();
++                requests.set(id, { resolve, reject, file: "archive" });
++                host.exportArchive(id, String(manifestJson ?? ""), String(defaultName ?? ""));
++            });
++        },
++        importArchive() {
++            return new Promise((resolve, reject) => {
++                const id = host.requestId();
++                requests.set(id, { resolve, reject, file: "archive" });
++                host.importArchive(id);
++            });
++        },
 +    });
 +
      const OptionType = Object.freeze({
          STRING: "string", NUMBER: "number", BIGINT: "bigint", BOOLEAN: "boolean", SELECT: "select", SLIDER: "slider", CUSTOM: "custom", COMPONENT: "component",
      });
-@@ -1311,6 +1338,7 @@
+@@ -1311,6 +1352,7 @@
          definePluginSettings,
          openSettingsTab: () => host.settingsTab("open"),
          refreshSettingsTab: () => host.settingsTab("refresh"),
@@ -395,7 +718,7 @@ index 19be3b4..9558f09 100644
          iconNames: () => host.iconNames(),
          Settings,
          PlainSettings,
-@@ -1326,6 +1354,7 @@
+@@ -1326,6 +1368,7 @@
          PluginManager,
          log,
          storage,
@@ -403,7 +726,7 @@ index 19be3b4..9558f09 100644
          SurfaceClasses,
          stores,
          commands,
-@@ -2552,6 +2581,7 @@
+@@ -2552,6 +2595,7 @@
                                  size: o.size ? String(o.size) : "lg",
                                  body: o.body,
                                  footer: Array.isArray(o.footer) ? o.footer : [],
@@ -411,7 +734,7 @@ index 19be3b4..9558f09 100644
                              })));
                              if (!res?.native) cleanup();
                              return Object.freeze({
-@@ -2565,6 +2595,7 @@
+@@ -2565,6 +2609,7 @@
                                          ...(next.size !== undefined ? { size: String(next.size) } : {}),
                                          ...(next.body !== undefined ? { body: next.body } : {}),
                                          ...(Array.isArray(next.footer) ? { footer: next.footer } : {}),
@@ -419,7 +742,7 @@ index 19be3b4..9558f09 100644
                                      })));
                                      return Boolean(upd.ok);
                                  },
-@@ -2596,6 +2627,9 @@
+@@ -2596,6 +2641,9 @@
                      })));
                      return Boolean(res.ok);
                  },
@@ -429,7 +752,7 @@ index 19be3b4..9558f09 100644
              });
          })(),
          notices: (() => {
-@@ -3212,7 +3246,12 @@
+@@ -3212,7 +3260,12 @@
              if (plugin.renderMemberListDecorator) addMemberListDecorator(manifest.name, plugin.renderMemberListDecorator.bind(plugin));
              const result = plugin.start?.();
              if (result instanceof Promise) result.catch(error => log.error("start:", error));
@@ -443,6 +766,27 @@ index 19be3b4..9558f09 100644
          },
          stop() {
              guard("stop", () => plugin.stop?.());
+@@ -3319,6 +3372,7 @@
+             if (cloud) return error === undefined ? resolve(parsed.value ?? undefined) : reject(new Error(error));
+             if (file) {
+                 if (error !== undefined) return reject(new Error(error));
++                if (file === "archive") return resolve(parsed.cancelled ? null : parsed);
+                 if (file === "pick") return resolve(parsed.cancelled ? null : (text ?? null));
+                 if (file === "pickFiles") {
+                     return resolve(parsed.cancelled ? null : parsed.files.map(({ name, bytesBase64 }) => ({ name, bytes: base64ToBytes(bytesBase64) })));
+diff --git a/crates/equicord-loader/src/bridge/stardust/adapter.js b/crates/equicord-loader/src/bridge/stardust/adapter.js
+index d003c94..1051ea2 100644
+--- a/crates/equicord-loader/src/bridge/stardust/adapter.js
++++ b/crates/equicord-loader/src/bridge/stardust/adapter.js
+@@ -43,6 +43,8 @@ for (const name of [
+ hostApi.saveBytes = (id, defaultName, bytes, openText) =>
+     invoke("saveBytes", id, defaultName, toB64(bytes), Boolean(openText));
+ hostApi.takeUploadChunk = id => Uint8Array.fromBase64(invoke("takeUploadChunk", id) || "");
++hostApi.exportArchive = (id, manifest, defaultName) => invoke("exportArchive", id, manifest, defaultName);
++hostApi.importArchive = id => invoke("importArchive", id);
+ hostApi.zip = (names, files, level) =>
+     Uint8Array.fromBase64(invoke("zip", names, files.map(toB64), level));
+ hostApi.image = (id, op, args, width, height) => {
 diff --git a/crates/equicord-loader/src/components/artwork.rs b/crates/equicord-loader/src/components/artwork.rs
 index 22962bc..6a26b59 100644
 --- a/crates/equicord-loader/src/components/artwork.rs
