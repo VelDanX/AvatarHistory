@@ -117,7 +117,7 @@ index 25fc2ab..e5f3888 100644
                  onClose?: () => void;
              }): Equicord.CustomModalHandle;
 diff --git a/crates/equicord-loader/src/bridge/engine.rs b/crates/equicord-loader/src/bridge/engine.rs
-index 9d14002..5a8cbec 100644
+index 9d14002..559aa11 100644
 --- a/crates/equicord-loader/src/bridge/engine.rs
 +++ b/crates/equicord-loader/src/bridge/engine.rs
 @@ -1,5 +1,6 @@
@@ -135,21 +135,10 @@ index 9d14002..5a8cbec 100644
  use super::prelude_bytecode::PreludeBytecode;
  use super::{MetaEntry, Source, Task};
  use crate::api::gateway::Verdict;
-@@ -74,6 +76,38 @@ fn meta_hash(code: &str) -> u64 {
+@@ -74,6 +76,27 @@ fn meta_hash(code: &str) -> u64 {
      fnv1a_64(*PRELUDE_HASH, code.as_bytes())
  }
  
-+fn storage_path(name: &str) -> PathBuf {
-+    home().join("plugins-data").join(format!("{name}.json"))
-+}
-+
-+fn home() -> PathBuf {
-+    std::env::var_os("HOME")
-+        .map(PathBuf::from)
-+        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
-+        .unwrap_or_else(std::env::temp_dir)
-+}
-+
 +fn blob_path(owner: &str, key: &str) -> Option<PathBuf> {
 +    let component = |part: &str| {
 +        !part.is_empty()
@@ -168,13 +157,13 @@ index 9d14002..5a8cbec 100644
 +    if parts.len() > 4 || !parts.iter().all(|part| component(part)) {
 +        return None;
 +    }
-+    Some(home().join("plugins-data").join("avatars").join(owner).join(key))
++    Some(crate::home().join("plugins-data").join("avatars").join(owner).join(key))
 +}
 +
  fn host_object<'js>(ctx: &Ctx<'js>, shared: &Arc<Shared>, name: &str) -> rquickjs::Result<Object<'js>> {
      let host = Object::new(ctx.clone())?;
      host.set(
-@@ -172,6 +206,110 @@ fn host_object<'js>(ctx: &Ctx<'js>, shared: &Arc<Shared>, name: &str) -> rquickj
+@@ -172,6 +195,110 @@ fn host_object<'js>(ctx: &Ctx<'js>, shared: &Arc<Shared>, name: &str) -> rquickj
          "writeStorage",
          Function::new(ctx.clone(), move |json: String| host::write_storage(&owner, &json))?,
      )?;
@@ -285,7 +274,7 @@ index 9d14002..5a8cbec 100644
      let state = shared.clone();
      host.set(
          "requestId",
-@@ -469,6 +607,14 @@ fn host_object<'js>(ctx: &Ctx<'js>, shared: &Arc<Shared>, name: &str) -> rquickj
+@@ -469,6 +596,14 @@ fn host_object<'js>(ctx: &Ctx<'js>, shared: &Arc<Shared>, name: &str) -> rquickj
              })?,
          )?;
      }
