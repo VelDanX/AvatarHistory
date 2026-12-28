@@ -36,7 +36,8 @@ import {
 import { placeholderStage, placeholderTile } from "../avatarPlaceholder";
 import { galleryEntries } from "../galleryStore";
 import { parseImageDimensions } from "../../sync/image";
-import { applyCroppedAvatar, applyLocalCroppedAvatar, copyUrlForRecord, downloadAvatar } from "./actions";
+import { applyCroppedAvatar, applyLocalCroppedAvatar, copyAvatarImage, copyUrlForRecord, downloadAvatar } from "./actions";
+import { isSupportedClipboardImageFormat, readClipboardImage } from "../imageClipboard";
 
 interface LightboxState {
     selectedKey: string | null;
@@ -49,6 +50,7 @@ interface LightboxState {
     more: boolean;
     setMenu: boolean;
     imageMenu: boolean;
+    imageMenuAt: { x: number; y: number; } | null;
     railToken: number;
     railOffset: number;
     crop: {
@@ -110,7 +112,31 @@ function stageConfig(hasNav: boolean): { max: number; marginX: number; marginY: 
 }
 
 const CROP_MIN_SIZE = 0.15;
+const IMAGE_MENU_WIDTH = 230;
+const IMAGE_MENU_HEIGHT = 300;
+const MENU_EDGE_MARGIN = 8;
 
+function menuPosition(anchor: { x: number; y: number; }): { left: number; top: number; } {
+    let viewport: { width: number; height: number; } | null = null;
+    try {
+        viewport = equicord.ui.overlay.viewport();
+    } catch {
+        viewport = null;
+    }
+    const x = Number.isFinite(anchor.x) ? anchor.x : 0;
+    const y = Number.isFinite(anchor.y) ? anchor.y : 0;
+    if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.height)) {
+        return { left: x, top: y };
+    }
+    const maxLeft = Math.max(MENU_EDGE_MARGIN, viewport.width - IMAGE_MENU_WIDTH - MENU_EDGE_MARGIN);
+    const left = clamp(x, MENU_EDGE_MARGIN, maxLeft);
+    const maxTop = Math.max(MENU_EDGE_MARGIN, viewport.height - IMAGE_MENU_HEIGHT - MENU_EDGE_MARGIN);
+    const preferredTop = y + IMAGE_MENU_HEIGHT + MENU_EDGE_MARGIN > viewport.height
+        ? y - IMAGE_MENU_HEIGHT
+        : y;
+    const top = clamp(preferredTop, MENU_EDGE_MARGIN, maxTop);
+    return { left, top };
+}
 
 function menuRow(label: string, action: string | null, danger = false, muted = false): Equicord.UiNode {
     return {
@@ -721,7 +747,8 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                             ]
                         },
                         menuRow("Set this avatar", "set"),
-                        menuRow("Choose image from computer…", "set-local")
+                        menuRow("Choose image from computer…", "set-local"),
+                        menuRow("Paste image from clipboard", "paste-image")
                     ]
                 }
             ]
@@ -732,32 +759,50 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
         const rows: Equicord.UiNode[] = [
             menuRow("Set as avatar", "set"),
             menuRow("Choose image from computer…", "set-local"),
+            menuRow("Paste image from clipboard", "paste-image"),
             menuRow("Download", "download"),
+            menuRow("Copy image", "copy-image"),
             menuRow("Copy URL", "copy"),
             menuRow("Delete", "delete", true)
         ];
-        children.push({
-            type: "row",
-            absolute: true,
-            left: 0,
-            right: 0,
-            bottom: 82,
-            justify: "center",
-            children: [
-                {
-                    type: "stack",
-                    width: 230,
-                    padding: 8,
-                    gap: 2,
-                    radius: 12,
-                    border: true,
-                    borderColor: "#ffffff1f",
-                    background: "#111214fa",
-                    action: "noop",
-                    children: rows
-                }
-            ]
-        });
+        const pos = state.imageMenuAt ? menuPosition(state.imageMenuAt) : null;
+        const panel = {
+            type: "stack",
+            width: IMAGE_MENU_WIDTH,
+            padding: 8,
+            gap: 2,
+            radius: 12,
+            border: true,
+            borderColor: "#ffffff1f",
+            background: "#111214fa",
+            action: "noop",
+            children: rows
+        } as Equicord.UiNode;
+        children.push(pos
+            ? {
+                type: "stack",
+                absolute: true,
+                left: pos.left,
+                top: pos.top,
+                width: IMAGE_MENU_WIDTH,
+                padding: 8,
+                gap: 2,
+                radius: 12,
+                border: true,
+                borderColor: "#ffffff1f",
+                background: "#111214fa",
+                action: "noop",
+                children: rows
+            }
+            : {
+                type: "row",
+                absolute: true,
+                left: 0,
+                right: 0,
+                bottom: 82,
+                justify: "center",
+                children: [panel]
+            });
     }
 
     if (state.confirm === "delete") {
@@ -836,6 +881,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         more: false,
         setMenu: false,
         imageMenu: false,
+        imageMenuAt: null,
         railToken: 0,
         railOffset: -(start * (RAIL_SLOT_SIZE + 10)),
         crop: null
@@ -1003,13 +1049,45 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         animateRail(-(next * (RAIL_SLOT_SIZE + 10)));
     };
 
+    const openLocalImage = (item: LightboxItem, bytes: Uint8Array, name: string, ext: string): void => {
+        const normalized = ext === "jpg" ? "jpeg" : ext;
+        const key = `${item.userId}/local-${Date.now()}.${normalized}`;
+        if (!writeLocalBlob(key, bytes)) {
+            toast("Could not store the selected image", "critical");
+            return;
+        }
+        if (state.crop?.localKey && state.crop.localKey !== key) removeLocalBlob(state.crop.localKey);
+        state.confirm = null;
+        state.confirmKey = null;
+        state.more = false;
+        state.imageMenu = false;
+        state.setMenu = false;
+        resetZoom();
+        const dims = parseImageDimensions(bytes, normalized === "gif" ? "gif" : normalized === "webp" ? "webp" : "png");
+        state.crop = {
+            recKey: `local:${key}`,
+            userId: item.userId,
+            x: 0,
+            y: 0,
+            size: 1,
+            busy: false,
+            localKey: key,
+            localName: name,
+            localSize: bytes.length,
+            localWidth: dims?.width ?? 0,
+            localHeight: dims?.height ?? 0,
+            localFormat: normalized
+        };
+        refresh();
+    };
+
     handle = openModal({
         title: source.kind === "gallery" ? "Avatar gallery" : `Avatar history — ${displayNameFor(source.userId)}`,
         size: "xl",
         overlay: true,
         body: buildLightboxBody(source, state),
         footer: [],
-        onAction(action: string, value?: string) {
+        onAction(action: string, value?: string, pointer?: Pick<Equicord.SurfacePointerEvent, "clientX" | "clientY">) {
             const current = handle;
             if (!current) return;
             if (action === "noop") {
@@ -1179,6 +1257,11 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             }
             if (action === "image-menu") {
                 state.imageMenu = true;
+                state.imageMenuAt = pointer
+                    && Number.isFinite(pointer.clientX)
+                    && Number.isFinite(pointer.clientY)
+                    ? { x: pointer.clientX, y: pointer.clientY }
+                    : null;
                 state.more = false;
                 state.setMenu = false;
                 state.confirm = null;
@@ -1195,6 +1278,16 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 const item = currentItem();
                 if (!item) return;
                 copyText(copyUrlForRecord(item.userId, item.rec), "Avatar URL copied", "Failed to copy avatar URL");
+                return;
+            }
+            if (action === "copy-image") {
+                if (state.imageMenu || state.more) {
+                    state.imageMenu = false;
+                    state.more = false;
+                    refresh();
+                }
+                const item = currentItem();
+                if (item) void copyAvatarImage(item.userId, item.rec);
                 return;
             }
             if (action === "download") {
@@ -1256,34 +1349,38 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                             toast("Unsupported image format", "critical");
                             return;
                         }
-                        const key = `${item.userId}/local-${Date.now()}.${ext === "jpg" ? "jpeg" : ext}`;
-                        if (!writeLocalBlob(key, file.bytes)) {
-                            toast("Could not store the selected image", "critical");
-                            return;
-                        }
-                        state.confirm = null;
-                        state.confirmKey = null;
-                        state.more = false;
-                        resetZoom();
-                        const dims = parseImageDimensions(file.bytes, ext === "gif" ? "gif" : ext === "webp" ? "webp" : "png");
-                        state.crop = {
-                            recKey: `local:${key}`,
-                            userId: item.userId,
-                            x: 0,
-                            y: 0,
-                            size: 1,
-                            busy: false,
-                            localKey: key,
-                            localName: name,
-                            localSize: file.bytes.length,
-                            localWidth: dims?.width ?? 0,
-                            localHeight: dims?.height ?? 0,
-                            localFormat: ext === "jpg" ? "jpeg" : ext
-                        };
-                        refresh();
+                        openLocalImage(item, file.bytes, name, ext);
                     } catch (e) {
                         log.warn("Picking an image failed", e);
                         toast("Could not open the image picker", "critical");
+                    }
+                })();
+                return;
+            }
+            if (action === "paste-image") {
+                state.setMenu = false;
+                if (state.imageMenu || state.more) {
+                    state.imageMenu = false;
+                    state.more = false;
+                }
+                refresh();
+                void (async () => {
+                    try {
+                        const image = readClipboardImage();
+                        if (!image) {
+                            toast("No image in clipboard", "critical");
+                            return;
+                        }
+                        if (!isSupportedClipboardImageFormat(image.format)) {
+                            toast("Unsupported image format", "critical");
+                            return;
+                        }
+                        const item = currentItem();
+                        if (!item) return;
+                        openLocalImage(item, image.bytes, `clipboard.${image.format}`, image.format);
+                    } catch (e) {
+                        log.warn("Reading clipboard image failed", e);
+                        toast("Could not read the clipboard", "critical");
                     }
                 })();
                 return;

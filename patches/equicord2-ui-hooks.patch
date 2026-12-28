@@ -1,5 +1,5 @@
 diff --git a/crates/equicord-loader/equicord.d.ts b/crates/equicord-loader/equicord.d.ts
-index 25fc2ab..e5f3888 100644
+index 25fc2ab..13adea0 100644
 --- a/crates/equicord-loader/equicord.d.ts
 +++ b/crates/equicord-loader/equicord.d.ts
 @@ -135,12 +135,12 @@ declare namespace Equicord {
@@ -98,7 +98,18 @@ index 25fc2ab..e5f3888 100644
          };
          settingsAboutComponent?(): UiNode | null;
          onAboutAction?(action: string, value?: string): void;
-@@ -1384,6 +1402,8 @@ declare const equicord: {
+@@ -854,6 +872,10 @@ declare namespace Equicord {
+         showItemInFolder?(path: string): boolean;
+         copyToClipboard?(text: string): boolean;
+         readClipboard?(): string;
++        /** The image on the system clipboard, or null when there is none. Format is a short name such as "png". */
++        readClipboardImage?(): { bytesBase64: string; format: string; } | null;
++        /** Copies one image to the system clipboard. Format defaults to "png"; false when it could not be written. */
++        writeClipboardImage?(bytesBase64: string, format?: string): boolean;
+         toggleDevTools?(): boolean;
+         resolveTimeZone?(zone?: string, ms?: number): {
+             valid: boolean;
+@@ -1384,6 +1406,8 @@ declare const equicord: {
      };
      openSettingsTab(): boolean;
      refreshSettingsTab(): void;
@@ -107,7 +118,7 @@ index 25fc2ab..e5f3888 100644
      iconNames(): string[];
      definePlugin(plugin: Equicord.Plugin): void;
      definePluginSettings<const D extends Equicord.Options>(def: D, checks?: Equicord.SettingsChecks<D>): Equicord.Settings<D>;
-@@ -1602,6 +1622,8 @@ declare const equicord: {
+@@ -1602,6 +1626,8 @@ declare const equicord: {
                  size?: "sm" | "md" | "lg" | "xl";
                  body: Equicord.UiNode;
                  footer?: readonly Equicord.CustomModalFooterButton[];
@@ -836,6 +847,146 @@ index 22962bc..6a26b59 100644
              }
          }
      };
+diff --git a/crates/equicord-loader/src/components/gpui/mod.rs b/crates/equicord-loader/src/components/gpui/mod.rs
+index 0300fa8..4d0abc7 100644
+--- a/crates/equicord-loader/src/components/gpui/mod.rs
++++ b/crates/equicord-loader/src/components/gpui/mod.rs
+@@ -367,6 +367,32 @@ static MENU_MOVEMENT: OnceLock<usize> = OnceLock::new();
+ static DISMISS: OnceLock<(usize, usize, [usize; 2], usize)> = OnceLock::new();
+ // App's clipboard read, ClipboardItem::text and the drops of the item and the text.
+ static CLIPBOARD: OnceLock<(usize, usize, [usize; 2], [usize; 2])> = OnceLock::new();
++pub(crate) const CLIPBOARD_ENTRY_WORDS: usize = if cfg!(windows) { 10 } else { 9 };
++pub(crate) const CLIPBOARD_IMAGE_TAG: usize = if cfg!(windows) { 1 } else { 1 << 63 };
++const CLIPBOARD_IMAGE_FORMATS: [&str; 9] = ["png", "jpeg", "webp", "gif", "svg", "bmp", "tiff", "ico", "pnm"];
++
++pub(crate) struct ClipboardImage {
++    pub bytes: Vec<u8>,
++    pub format: u8,
++}
++
++pub(crate) fn clipboard_image_format_name(format: u8) -> Option<&'static str> {
++    CLIPBOARD_IMAGE_FORMATS.get(format as usize).copied()
++}
++
++pub(crate) fn clipboard_image_format(name: &str) -> Option<u8> {
++    let lowered = name.trim().to_ascii_lowercase();
++    let name = lowered.strip_prefix("image/").unwrap_or(&lowered);
++    let name = match name {
++        "jpg" | "jpeg" => "jpeg",
++        "tif" | "tiff" => "tiff",
++        other => other,
++    };
++    CLIPBOARD_IMAGE_FORMATS
++        .iter()
++        .position(|&format| format == name)
++        .map(|index| index as u8)
++}
+ // Mana Button icon (Option<IconName> u16) and disabled offsets, Switch disabled offset,
+ // and every IconName path with its id.
+ static BUTTON_FIELDS: OnceLock<(usize, usize)> = OnceLock::new();
+@@ -2097,6 +2123,64 @@ impl Gpui {
+         }
+     }
+ 
++    /// # Safety
++    /// On the main thread, with the live App that an app task or a click handler gets, or 0.
++    pub unsafe fn app_clipboard_image(app: usize) -> Option<ClipboardImage> {
++        let &(read, _, item_drops, _) = CLIPBOARD.get()?;
++        if app == 0 {
++            return None;
++        }
++        let mut item = [0usize; 3];
++        // SAFETY: the calls Phoenix's text input pastes with. Both write an Option whose
++        // None is a first word of usize::MAX. Phoenix's own drops free the item.
++        unsafe {
++            #[cfg(not(target_arch = "aarch64"))]
++            {
++                let read: extern "C" fn(*mut [usize; 3], usize) = transmute(read);
++                read(&mut item, app);
++            }
++            #[cfg(target_arch = "aarch64")]
++            arm64::call_sret(read, item.as_mut_ptr().cast(), [app, 0, 0, 0, 0, 0, 0, 0]);
++            if item[0] == usize::MAX {
++                return None;
++            }
++            let image = Self::clipboard_item_image(&item);
++            for drop in item_drops {
++                transmute::<usize, extern "C" fn(*mut [usize; 3])>(drop)(&mut item);
++            }
++            image
++        }
++    }
++
++    unsafe fn clipboard_item_image(item: &[usize; 3]) -> Option<ClipboardImage> {
++        let [_, entries, count] = *item;
++        if entries == 0 || count == 0 {
++            return None;
++        }
++        for index in 0..count {
++            // SAFETY: a live ClipboardItem holds count entries of CLIPBOARD_ENTRY_WORDS words.
++            let entry = unsafe { (entries as *const usize).add(index * CLIPBOARD_ENTRY_WORDS) };
++            // SAFETY: entry is one live entry inside the item's allocation.
++            if unsafe { entry.read() } != CLIPBOARD_IMAGE_TAG {
++                continue;
++            }
++            // SAFETY: an image entry holds its bytes as a Vec<u8> in words 1 to 3 and the format
++            // byte at 0x28, after the id at word 4.
++            let (bytes, format) = unsafe {
++                let (ptr, len) = (entry.add(2).read(), entry.add(3).read());
++                if ptr == 0 || len == 0 || len > isize::MAX as usize {
++                    continue;
++                }
++                (
++                    std::slice::from_raw_parts(ptr as *const u8, len).to_vec(),
++                    entry.cast::<u8>().add(0x28).read(),
++                )
++            };
++            return Some(ClipboardImage { bytes, format });
++        }
++        None
++    }
++
+     // A Mana button with a leading icon (an IconName path such as "icons/Trash.svg").
+     // A disabled button never calls click. size is Mana's Xs 0, Sm 1 or Md 2, wide fills the parent.
+     #[allow(clippy::too_many_arguments)]
+@@ -3618,6 +3702,37 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn reads_the_first_image_clipboard_entry() {
++        let text = if cfg!(windows) { 0 } else { 5 };
++        let image_tag = if cfg!(windows) { 1 } else { 1 << 63 };
++        let bytes = b"GIF89a";
++        let mut entries = [[0usize; CLIPBOARD_ENTRY_WORDS]; 3];
++        entries[0][0] = text;
++        entries[1][0] = image_tag;
++        entries[1][1] = bytes.len();
++        entries[1][2] = bytes.as_ptr() as usize;
++        entries[1][3] = bytes.len();
++        entries[1][4] = 42;
++        unsafe { entries[1].as_mut_ptr().cast::<u8>().add(0x28).write(3) };
++        entries[2][0] = image_tag;
++        entries[2][1] = bytes.len();
++        entries[2][2] = bytes.as_ptr() as usize;
++        entries[2][3] = bytes.len();
++        unsafe { entries[2].as_mut_ptr().cast::<u8>().add(0x28).write(1) };
++        let item = [entries.len(), entries.as_ptr() as usize, entries.len()];
++        // SAFETY: the item and entries are laid out as GPUI's.
++        let image = unsafe { Gpui::clipboard_item_image(&item) }.unwrap();
++        assert_eq!(image.bytes, bytes);
++        assert_eq!(image.format, 3);
++        assert!(unsafe { Gpui::clipboard_item_image(&[1, entries.as_ptr() as usize, 1]) }.is_none());
++        assert_eq!(clipboard_image_format_name(0), Some("png"));
++        assert_eq!(clipboard_image_format("image/jpg"), Some(1));
++        assert_eq!(clipboard_image_format("PNG"), Some(0));
++        assert_eq!(clipboard_image_format("tif"), Some(6));
++        assert_eq!(clipboard_image_format("bogus"), None);
++    }
++
+     #[test]
+     fn locates_clipboard() {
+         for variable in ["EQUICORD_TEST_PE", "EQUICORD_TEST_ELF", "EQUICORD_TEST_MACHO"] {
 diff --git a/crates/equicord-loader/src/components/gpui/modal.rs b/crates/equicord-loader/src/components/gpui/modal.rs
 index 5ac1e0a..59c242c 100644
 --- a/crates/equicord-loader/src/components/gpui/modal.rs
@@ -878,6 +1029,182 @@ index 5ac1e0a..59c242c 100644
      // SAFETY: the Modal builders move their inputs; both buffers fit the Modal.
      unsafe {
          let title = SharedString::owned(&name);
+diff --git a/crates/equicord-loader/src/components/gpui/platform.rs b/crates/equicord-loader/src/components/gpui/platform.rs
+index 209b3cb..a5f162c 100644
+--- a/crates/equicord-loader/src/components/gpui/platform.rs
++++ b/crates/equicord-loader/src/components/gpui/platform.rs
+@@ -356,6 +356,151 @@ pub unsafe fn write_to_clipboard(app: *mut c_void, text: &str) -> bool {
+     true
+ }
+ 
++/// # Safety
++/// `entry` is writable for `CLIPBOARD_ENTRY_WORDS` words and `bytes_ptr` names `len` readable bytes.
++unsafe fn init_image_entry(entry: *mut u8, bytes_ptr: *const u8, len: usize, format: u8) {
++    // SAFETY: the caller guarantees the buffer; words 1 to 3 hold the Vec, word 4 the id and
++    // the byte at 0x28 the ImageFormat.
++    unsafe {
++        core::ptr::write_bytes(entry, 0, super::CLIPBOARD_ENTRY_WORDS * size_of::<usize>());
++        let words = entry.cast::<usize>();
++        words.write(super::CLIPBOARD_IMAGE_TAG);
++        words.add(1).write(len);
++        words.add(2).write(bytes_ptr as usize);
++        words.add(3).write(len);
++        entry.add(0x28).write(format);
++    }
++}
++
++/// # Safety
++/// As for `call`.
++pub unsafe fn write_image_to_clipboard(app: *mut c_void, bytes: &[u8], format: u8) -> bool {
++    let Some(platform) = PLATFORM.get() else {
++        return false;
++    };
++    if bytes.is_empty() || bytes.len() > isize::MAX as usize {
++        return false;
++    }
++    let entry_bytes = super::CLIPBOARD_ENTRY_WORDS * size_of::<usize>();
++    let entry = super::allocate(align_of::<usize>(), entry_bytes);
++    if entry.is_null() {
++        return false;
++    }
++    let data = super::allocate(1, bytes.len());
++    if data.is_null() {
++        return false;
++    }
++    let mut item = [0usize; 3];
++    let mut task = [0usize; 8];
++    // SAFETY: entry and data come from Phoenix's allocator with the layout its drop glue frees.
++    // App::write_to_clipboard takes the item and the copy helper's detach the Task it returns,
++    // each as Phoenix's own copy helper passes them. The Task is far smaller than its buffer.
++    unsafe {
++        core::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
++        init_image_entry(entry, data, bytes.len(), format);
++        item[0] = 1;
++        item[1] = entry as usize;
++        item[2] = 1;
++        #[cfg(not(target_arch = "aarch64"))]
++        {
++            transmute::<usize, extern "C" fn(*mut [usize; 8], *mut c_void, *mut [usize; 3])>(platform.write)(
++                &mut task, app, &mut item,
++            );
++        }
++        #[cfg(target_arch = "aarch64")]
++        {
++            arm64::call_sret(
++                platform.write,
++                task.as_mut_ptr().cast(),
++                [app as usize, item.as_mut_ptr() as usize, 0, 0, 0, 0, 0, 0],
++            );
++        }
++        transmute::<usize, extern "C" fn(*mut [usize; 8], *mut c_void, usize)>(platform.detach)(
++            &mut task,
++            app,
++            platform.location,
++        );
++    }
++    true
++}
++
++#[cfg(target_os = "linux")]
++pub fn wayland_session() -> bool {
++    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
++}
++
++#[cfg(target_os = "linux")]
++fn find_executable(name: &str) -> Option<std::path::PathBuf> {
++    use std::os::unix::fs::PermissionsExt;
++    use std::path::{Path, PathBuf};
++
++    let executable = |path: &Path| {
++        path.metadata()
++            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
++    };
++    if let Some(paths) = std::env::var_os("PATH") {
++        for dir in std::env::split_paths(&paths) {
++            let candidate = dir.join(name);
++            if executable(&candidate) {
++                return Some(candidate);
++            }
++        }
++    }
++    ["/usr/sbin", "/usr/bin", "/bin", "/usr/local/bin"]
++        .into_iter()
++        .map(|dir| PathBuf::from(dir).join(name))
++        .find(|candidate| executable(candidate))
++}
++
++/// Wayland's GPUI platform only writes text and HTML, so wl-copy serves the image instead.
++#[cfg(target_os = "linux")]
++pub fn write_wayland_image(bytes: &[u8], format: &str) -> bool {
++    use std::io::Write;
++    use std::process::{Command, Stdio};
++    use std::time::{Duration, Instant};
++
++    let Some(program) = find_executable("wl-copy") else {
++        return false;
++    };
++    let mut command = Command::new(program);
++    command
++        .arg("--type")
++        .arg(format!("image/{format}"))
++        .env_remove("LD_PRELOAD")
++        .env_remove("DYLD_INSERT_LIBRARIES")
++        .stdin(Stdio::piped())
++        .stdout(Stdio::null())
++        .stderr(Stdio::null());
++    let Ok(mut child) = command.spawn() else {
++        return false;
++    };
++    let Some(mut stdin) = child.stdin.take() else {
++        let _ = child.kill();
++        let _ = child.wait();
++        return false;
++    };
++    if stdin.write_all(bytes).is_err() {
++        drop(stdin);
++        let _ = child.kill();
++        let _ = child.wait();
++        return false;
++    }
++    drop(stdin);
++    // wl-copy forks a child to serve the clipboard and the parent exits once it has the data.
++    let deadline = Instant::now() + Duration::from_secs(2);
++    loop {
++        match child.try_wait() {
++            Ok(Some(status)) => return status.success(),
++            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
++            _ => {
++                let _ = child.kill();
++                let _ = child.wait();
++                return false;
++            }
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -380,4 +525,19 @@ mod tests {
+             pins.address("location", platform.location);
+         }
+     }
++
++    #[test]
++    fn image_entry_has_gpui_layout() {
++        let bytes = b"png bytes";
++        let mut entry = [0usize; super::super::CLIPBOARD_ENTRY_WORDS];
++        // SAFETY: entry has CLIPBOARD_ENTRY_WORDS words and bytes is readable.
++        unsafe { init_image_entry(entry.as_mut_ptr().cast(), bytes.as_ptr(), bytes.len(), 5) };
++        assert_eq!(entry[0], super::super::CLIPBOARD_IMAGE_TAG);
++        assert_eq!(entry[1], bytes.len());
++        assert_eq!(entry[2], bytes.as_ptr() as usize);
++        assert_eq!(entry[3], bytes.len());
++        assert_eq!(entry[4], 0);
++        // SAFETY: 0x28 lies inside the entry.
++        assert_eq!(unsafe { *(entry.as_ptr().cast::<u8>().add(0x28)) }, 5);
++    }
+ }
 diff --git a/crates/equicord-loader/src/components/gpui/scroll_offset.rs b/crates/equicord-loader/src/components/gpui/scroll_offset.rs
 index a1f32fd..ba33970 100644
 --- a/crates/equicord-loader/src/components/gpui/scroll_offset.rs
@@ -1037,7 +1364,7 @@ index 173ac8b..a85c86a 100644
      pub fn group(&self, mut div: Div, name: &'static str) -> Div {
          let (Some(&(group, _)), Some(&(_, interactivity_off))) = (GROUP.get(), OVERLAY.get()) else {
 diff --git a/crates/equicord-loader/src/components/plugin_modal.rs b/crates/equicord-loader/src/components/plugin_modal.rs
-index 59ce609..eaca6c4 100644
+index 59ce609..40457a7 100644
 --- a/crates/equicord-loader/src/components/plugin_modal.rs
 +++ b/crates/equicord-loader/src/components/plugin_modal.rs
 @@ -110,9 +110,9 @@ const SMALL: u8 = 1;
@@ -1068,9 +1395,15 @@ index 59ce609..eaca6c4 100644
  
  fn parse_size(raw: Option<&str>) -> u8 {
      match raw.unwrap_or("lg") {
-@@ -315,9 +321,191 @@ fn on_modal_slide(arg: &str, fraction: f32, _: *mut c_void) {
+@@ -314,10 +320,197 @@ fn on_modal_slide(arg: &str, fraction: f32, _: *mut c_void) {
+     }
  }
  
++fn on_modal_context_action(token: &str, _app: *mut c_void) {
++    let press = *super::gpui::LAST_PRESS.lock().unwrap_or_else(|err| err.into_inner());
++    dispatch_modal_action(token, None, press.map(|(point, ..)| point));
++}
++
  pub(super) fn on_modal_click(token: &str, _app: *mut c_void) {
 +    if token == "backdrop"
 +        && let Some([x, y]) = *LAST_POINTER.lock().unwrap_or_else(|e| e.into_inner())
@@ -1260,7 +1593,7 @@ index 59ce609..eaca6c4 100644
  fn on_modal_input(place: &'static str, value: &str) {
      if let Some(action) = input_action(place) {
          dispatch_modal_action(&action, Some(value), None);
-@@ -425,7 +613,15 @@ fn emit_modal_close(closed: Option<ActivePluginModal>) {
+@@ -425,7 +618,15 @@ fn emit_modal_close(closed: Option<ActivePluginModal>) {
      }
  }
  
@@ -1277,7 +1610,7 @@ index 59ce609..eaca6c4 100644
      let modal_size = parse_size(size);
      #[cfg(test)]
      OPENED.lock().unwrap_or_else(|e| e.into_inner()).push(body.clone());
-@@ -444,11 +640,12 @@ pub fn open_custom(id: u64, owner: String, title: String, size: Option<&str>, bo
+@@ -444,11 +645,12 @@ pub fn open_custom(id: u64, owner: String, title: String, size: Option<&str>, bo
              size: modal_size,
              body,
              footer,
@@ -1291,7 +1624,7 @@ index 59ce609..eaca6c4 100644
          *ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
          return false;
      }
-@@ -554,6 +751,7 @@ pub fn update_custom(
+@@ -554,6 +756,7 @@ pub fn update_custom(
      size: Option<&str>,
      body: Option<Value>,
      footer: Option<Vec<Value>>,
@@ -1299,7 +1632,7 @@ index 59ce609..eaca6c4 100644
  ) -> bool {
      let mut guard = ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner());
      let Some(active) = guard.as_mut() else {
-@@ -577,6 +775,9 @@ pub fn update_custom(
+@@ -577,6 +780,9 @@ pub fn update_custom(
      if let Some(f) = footer {
          active.footer = f;
      }
@@ -1309,7 +1642,7 @@ index 59ce609..eaca6c4 100644
      let next_title = active.title.clone();
      let next_size = active.size;
      drop(guard);
-@@ -659,11 +860,12 @@ pub fn open_scrollable_alert(title: String, message: String) -> bool {
+@@ -659,11 +865,12 @@ pub fn open_scrollable_alert(title: String, message: String) -> bool {
              size: MODAL_SIZE_LG,
              body,
              footer,
@@ -1323,7 +1656,7 @@ index 59ce609..eaca6c4 100644
          *ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
          return false;
      }
-@@ -716,11 +918,12 @@ pub fn open_scrollable_confirm(id: u64, owner: String, title: String, message: S
+@@ -716,11 +923,12 @@ pub fn open_scrollable_confirm(id: u64, owner: String, title: String, message: S
              size: MODAL_SIZE_LG,
              body,
              footer,
@@ -1337,7 +1670,7 @@ index 59ce609..eaca6c4 100644
          *ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
          return false;
      }
-@@ -757,29 +960,179 @@ pub(super) fn box_background(node: &Value) -> Option<[f32; 4]> {
+@@ -757,29 +965,179 @@ pub(super) fn box_background(node: &Value) -> Option<[f32; 4]> {
      node["background"].as_str().map(|bg| parse_color(Some(bg), TRANSPARENT))
  }
  
@@ -1493,39 +1826,39 @@ index 59ce609..eaca6c4 100644
 +    g.style(div, |style| {
 +        if let Some(bits) = positive_length_bits(&node["width"]) {
 +            style.put(style.layout.size, bits);
-         }
--        if let Some(h) = node["height"].as_f64().filter(|&v| v > 0.0) {
--            style.px::<1>(style.layout.size + 8, h as f32);
++        }
 +        if let Some(bits) = positive_length_bits(&node["height"]) {
 +            style.put(style.layout.size + 8, bits);
-         }
--        if let Some(mw) = node["minWidth"].as_f64().filter(|&v| v >= 0.0) {
--            style.px::<1>(style.layout.min_size, mw as f32);
++        }
 +        if let Some(bits) = length_bits(&node["minWidth"]) {
 +            style.put(style.layout.min_size, bits);
          }
--        if let Some(mh) = node["minHeight"].as_f64().filter(|&v| v >= 0.0) {
--            style.px::<1>(style.layout.min_size + 8, mh as f32);
+-        if let Some(h) = node["height"].as_f64().filter(|&v| v > 0.0) {
+-            style.px::<1>(style.layout.size + 8, h as f32);
 +        if let Some(bits) = length_bits(&node["minHeight"]) {
 +            style.put(style.layout.min_size + 8, bits);
          }
--        if let Some(xw) = node["maxWidth"].as_f64().filter(|&v| v > 0.0) {
--            style.px::<1>(style.layout.max_size, xw as f32);
+-        if let Some(mw) = node["minWidth"].as_f64().filter(|&v| v >= 0.0) {
+-            style.px::<1>(style.layout.min_size, mw as f32);
 +        if let Some(bits) = positive_length_bits(&node["maxWidth"]) {
 +            style.put(style.layout.max_size, bits);
          }
--        if let Some(xh) = node["maxHeight"].as_f64().filter(|&v| v > 0.0) {
--            style.px::<1>(style.layout.max_size + 8, xh as f32);
+-        if let Some(mh) = node["minHeight"].as_f64().filter(|&v| v >= 0.0) {
+-            style.px::<1>(style.layout.min_size + 8, mh as f32);
 +        if let Some(bits) = positive_length_bits(&node["maxHeight"]) {
 +            style.put(style.layout.max_size + 8, bits);
-+        }
+         }
+-        if let Some(xw) = node["maxWidth"].as_f64().filter(|&v| v > 0.0) {
+-            style.px::<1>(style.layout.max_size, xw as f32);
 +        if let Some(side) = fit_size {
 +            style.px::<1>(style.layout.size, side);
 +            style.px::<1>(style.layout.size + 8, side);
 +        }
 +        if node["absolute"].as_bool() == Some(true) || node["position"].as_str() == Some("absolute") {
 +            style.put(style.layout.position, 1u8);
-+        }
+         }
+-        if let Some(xh) = node["maxHeight"].as_f64().filter(|&v| v > 0.0) {
+-            style.px::<1>(style.layout.max_size + 8, xh as f32);
 +        for (index, name) in ["top", "right", "bottom", "left"].iter().enumerate() {
 +            if let Some(bits) = length_bits(&node[*name]) {
 +                style.put(style.layout.inset + index * 8, bits);
@@ -1533,7 +1866,7 @@ index 59ce609..eaca6c4 100644
          }
          if let Some(grow) = node["flexGrow"].as_f64() {
              style.flex_grow(grow as f32);
-@@ -806,6 +1159,17 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
+@@ -806,6 +1164,17 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
          }
          if let Some(bg) = background {
              style.background(bg);
@@ -1551,7 +1884,7 @@ index 59ce609..eaca6c4 100644
          }
          let border_all = node["border"].as_bool() == Some(true);
          let border_top = node["borderTop"].as_bool() == Some(true);
-@@ -813,20 +1177,21 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
+@@ -813,20 +1182,21 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
          let border_bottom = node["borderBottom"].as_bool() == Some(true);
          let border_left = node["borderLeft"].as_bool() == Some(true);
          if border_all || border_top || border_right || border_bottom || border_left {
@@ -1578,18 +1911,18 @@ index 59ce609..eaca6c4 100644
                  }
              }
              style.put(style.layout.border_color, 1u32);
-@@ -841,16 +1206,30 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
+@@ -841,16 +1211,30 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
          if hover {
              style.put(style.layout.mouse_cursor, 5u8);
          }
 -    });
 +    })
 +}
- 
++
 +fn apply_box_style(g: &Gpui, div: Div, node: &Value) -> Div {
 +    style_box(g, div, node)
 +}
-+
+ 
 +/// Hover highlight and click listener go on after the children are attached:
 +/// Phoenix's `div_child` keeps the parent's interactivity only if the listener
 +/// belongs to the final Div that reaches GPUI.
@@ -1613,17 +1946,22 @@ index 59ce609..eaca6c4 100644
      if let Some(action) = node["pressAction"].as_str().filter(|s| !s.is_empty()) {
          div = g.attach_left_press_owned(div, action, on_modal_click);
      }
-@@ -863,6 +1242,9 @@ fn modal_box(g: &Gpui, div: Div, node: &Value) -> Div {
-             dispatch_modal_action(token, None, press.map(|(point, ..)| point));
-         });
+@@ -858,10 +1242,10 @@ fn modal_box(g: &Gpui, div: Div, node: &Value) -> Div {
+         div = g.attach_left_click_owned(div, action, on_modal_click);
      }
-+    if let Some(action) = node["rightAction"].as_str().filter(|s| !s.is_empty()) {
-+        div = g.attach_right_click_owned(div, action, on_modal_click);
+     if let Some(action) = node["contextAction"].as_str().filter(|s| !s.is_empty()) {
+-        div = g.attach_right_click_owned(div, action, |token, _| {
+-            let press = *super::gpui::LAST_PRESS.lock().unwrap_or_else(|err| err.into_inner());
+-            dispatch_modal_action(token, None, press.map(|(point, ..)| point));
+-        });
++        div = g.attach_right_click_owned(div, action, on_modal_context_action);
 +    }
++    if let Some(action) = node["rightAction"].as_str().filter(|s| !s.is_empty()) {
++        div = g.attach_right_click_owned(div, action, on_modal_context_action);
+     }
      div
  }
- 
-@@ -1012,7 +1394,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1012,7 +1396,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
                      dispatch_modal_action("grid-pointer", Some(&format!("{kind},{x:.5},{y:.5}")), None);
                  });
              }
@@ -1632,7 +1970,7 @@ index 59ce609..eaca6c4 100644
          }
          "row" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
-@@ -1042,14 +1424,25 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1042,14 +1426,25 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              for child in node["children"].as_array().into_iter().flatten() {
                  container = g.child(container, render_node(g, child, depth + 1));
              }
@@ -1660,7 +1998,7 @@ index 59ce609..eaca6c4 100644
              inner = g.style(inner, |style| {
                  if let Some(p) = node["padding"].as_f64() {
                      style.px::<4>(style.layout.padding, p as f32);
-@@ -1072,9 +1465,14 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1072,9 +1467,14 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
                  height = Some(height.map_or(available, |h| h.min(available)));
              }
              let max_height = node["maxHeight"].as_f64().map(|v| v as f32);
@@ -1677,7 +2015,7 @@ index 59ce609..eaca6c4 100644
          }
          "select" => {
              let id = node["id"].as_str().unwrap_or("select");
-@@ -1132,7 +1530,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1132,7 +1532,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              for child in node["children"].as_array().into_iter().flatten() {
                  container = g.child(container, render_node(g, child, depth + 1));
              }
@@ -1686,7 +2024,7 @@ index 59ce609..eaca6c4 100644
          }
          "divider" => {
              if node["vertical"].as_bool() == Some(true) {
-@@ -1215,7 +1613,10 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1215,7 +1615,10 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              let size = node["size"].as_f64().unwrap_or(14.0) as f32;
              let weight = node["weight"].as_f64().unwrap_or(0.0) as f32;
              let color = parse_color(node["color"].as_str(), TEXT);
@@ -1698,7 +2036,7 @@ index 59ce609..eaca6c4 100644
              let width = node["width"].as_f64().filter(|&w| w > 0.0);
              let grow = node["flexGrow"].as_f64().is_some_and(|v| v > 0.0);
              if width.is_some() || grow {
-@@ -1303,7 +1704,8 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1303,7 +1706,8 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              if let Some(icon_path) = g.valid_icon(node) {
                  let size = node["size"].as_f64().unwrap_or(16.0) as f32;
                  let color = parse_color(node["color"].as_str(), MUTED);
@@ -1708,7 +2046,7 @@ index 59ce609..eaca6c4 100644
              } else {
                  g.div()
              }
-@@ -1341,18 +1743,39 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1341,18 +1745,39 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
                  });
                  return g.child(frame, g.animated_cover(asset, w, h, radius, hasher.finish()));
              }
@@ -1743,7 +2081,7 @@ index 59ce609..eaca6c4 100644
 +                    image = g.attach_left_click_owned(image, action, on_modal_click);
 +                }
 +                if let Some(action) = node["rightAction"].as_str().filter(|s| !s.is_empty()) {
-+                    image = g.attach_right_click_owned(image, action, on_modal_click);
++                    image = g.attach_right_click_owned(image, action, on_modal_context_action);
 +                }
 +                image
 +            } else {
@@ -1760,7 +2098,7 @@ index 59ce609..eaca6c4 100644
          }
          "code" => {
              let size = node["size"].as_f64().unwrap_or(13.0) as f32;
-@@ -1481,7 +1904,8 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1481,7 +1906,8 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              let Some(place) = button_place(PlaceKind::Button, name, action) else {
                  return g.div();
              };
@@ -1770,7 +2108,7 @@ index 59ce609..eaca6c4 100644
              let variant = parse_variant(node["variant"].as_str());
              let size = match node["size"].as_str() {
                  Some("small") => SMALL,
-@@ -1514,18 +1938,225 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1514,18 +1940,225 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
                  let (_, _, bg) = Gpui::slot_icon_colors(node);
                  return g.slot_glyph_button_owned(place, action, tooltip, image, box_size, 4.0, bg, on_modal_button);
              }
@@ -1997,7 +2335,7 @@ index 59ce609..eaca6c4 100644
      let min_width: Option<f32> = match modal.size {
          MODAL_SIZE_XL => Some(740.0),
          MODAL_SIZE_LG => Some(620.0),
-@@ -1786,6 +2417,7 @@ mod tests {
+@@ -1786,6 +2419,7 @@ mod tests {
              size: MODAL_SIZE_SM,
              body: json!({}),
              footer: Vec::new(),
@@ -2005,7 +2343,7 @@ index 59ce609..eaca6c4 100644
          });
          assert!(current_custom(9, "Test"));
          assert!(!current_custom(8, "Test"));
-@@ -1815,7 +2447,7 @@ mod tests {
+@@ -1815,7 +2449,7 @@ mod tests {
          begin_render();
          let a = input_place("a", "save a").unwrap();
          super::super::gpui::remember_text_input(a);
@@ -2690,3 +3028,84 @@ index 0d29d7b..bea6c4f 100644
              format!("profile_sections: hook at {target:#x} failed: {err}")
          }
      }
+diff --git a/crates/equicord-loader/src/plugins/natives.rs b/crates/equicord-loader/src/plugins/natives.rs
+index c6df36b..8323f69 100644
+--- a/crates/equicord-loader/src/plugins/natives.rs
++++ b/crates/equicord-loader/src/plugins/natives.rs
+@@ -290,6 +290,67 @@ fn read_clipboard(_args: &Value) -> Result<Value, String> {
+     Ok(Value::String(text.unwrap_or_default()))
+ }
+ 
++fn read_clipboard_image(_args: &Value) -> Result<Value, String> {
++    use crate::components::gpui::{ClipboardImage, Gpui, clipboard_image_format_name, click_app};
++
++    let into_value = |image: Option<ClipboardImage>| match image {
++        Some(image) => serde_json::json!({
++            "bytesBase64": crate::bridge::b64_encode(&image.bytes),
++            "format": clipboard_image_format_name(image.format).unwrap_or("unknown"),
++        }),
++        None => Value::Null,
++    };
++    // The main thread cannot wait for its own app task.
++    if crate::components::settings::on_ui_thread() {
++        // SAFETY: on the main thread, click_app is the live App of the running click or 0.
++        let image = unsafe { Gpui::app_clipboard_image(click_app() as usize) };
++        return Ok(into_value(image));
++    }
++    let (send, receive) = std::sync::mpsc::sync_channel(1);
++    let queued = crate::plugin_api::notifications::run_on_app(move |app| {
++        // SAFETY: app tasks run on the main thread with the live App.
++        let _ = send.send(unsafe { Gpui::app_clipboard_image(app as usize) });
++    });
++    crate::plugin_api::notifications::wake();
++    let image = queued
++        .then(|| receive.recv_timeout(std::time::Duration::from_millis(500)).ok().flatten())
++        .flatten();
++    Ok(into_value(image))
++}
++
++fn write_clipboard_image(args: &Value) -> Result<Value, String> {
++    let bytes = crate::bridge::b64_decode(
++        args[0]
++            .as_str()
++            .ok_or("writeClipboardImage expects base64 image bytes")?,
++    );
++    if bytes.is_empty() {
++        return Err("writeClipboardImage expects non-empty image bytes".to_owned());
++    }
++    let format = match args.get(1).and_then(Value::as_str) {
++        Some(name) => crate::components::gpui::clipboard_image_format(name)
++            .ok_or_else(|| format!("writeClipboardImage does not support {name}"))?,
++        None => 0,
++    };
++    #[cfg(target_os = "linux")]
++    if crate::components::gpui::platform::wayland_session() {
++        let name = crate::components::gpui::clipboard_image_format_name(format).unwrap_or("png");
++        return Ok(Value::Bool(crate::components::gpui::platform::write_wayland_image(
++            &bytes,
++            name,
++        )));
++    }
++    // SAFETY: app tasks run on the main thread with the live App.
++    let queued = crate::components::gpui::platform::ready()
++        && crate::plugin_api::notifications::run_on_app(move |app| {
++            unsafe {
++                crate::components::gpui::platform::write_image_to_clipboard(app, &bytes, format);
++            }
++        });
++    crate::plugin_api::notifications::wake();
++    Ok(Value::Bool(queued))
++}
++
+ pub(crate) fn list_plugin_settings(_args: &Value) -> Result<Value, String> {
+     let catalog = crate::plugins::all()
+         .into_iter()
+@@ -719,6 +780,8 @@ try {
+     register("showItemInFolder", show_item_in_folder);
+     register("copyToClipboard", copy_to_clipboard);
+     register("readClipboard", read_clipboard);
++    register("readClipboardImage", read_clipboard_image);
++    register("writeClipboardImage", write_clipboard_image);
+     register("getDebugInfo", get_debug_info);
+     register("relaunch", relaunch);
+     register("listPluginSettings", list_plugin_settings);

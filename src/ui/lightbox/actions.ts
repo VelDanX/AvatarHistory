@@ -24,6 +24,7 @@ import { settings } from "../../settings";
 import { recordUserAvatar, resolveKnownUser } from "../../tracking";
 import type { AvatarFormat, AvatarRecord } from "../../store";
 import { COPY_SIZE, copyText, pad2, toast } from "../common";
+import { copyImageBytesToClipboard } from "../imageClipboard";
 
 export function copyUrlForRecord(userId: string, rec: AvatarRecord): string {
     return avatarUrlForRecord(userId, rec, recordCdnSize(rec, COPY_SIZE));
@@ -227,6 +228,25 @@ export async function applyLocalCroppedAvatar(key: string, name: string, crop: A
             toast("Failed to set avatar", "critical");
         }
         return false;
+    }
+}
+
+/** Copies the historical avatar image to the system clipboard as PNG. */
+export async function copyAvatarImage(userId: string, rec: AvatarRecord): Promise<void> {
+    try {
+        const bytes = await avatarBytes(userId, rec);
+        if (!bytes) {
+            toast("Could not load the avatar image", "critical");
+            return;
+        }
+        if (!await copyImageBytesToClipboard(bytes)) {
+            toast("Failed to copy avatar image", "critical");
+            return;
+        }
+        toast("Avatar copied to clipboard", "success");
+    } catch (e) {
+        log.warn("Failed to copy avatar image", userId, rec.hash, e);
+        toast("Failed to copy avatar image", "critical");
     }
 }
 
