@@ -2547,7 +2547,7 @@ index 33a53d4..3a65e7d 100644
      static REQUESTED: Mutex<Option<HashMap<String, Loaded>>> = Mutex::new(None);
      let mut requested = REQUESTED.lock().unwrap_or_else(|err| err.into_inner());
 diff --git a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
-index 0d29d7b..0ca6877 100644
+index 0d29d7b..bea6c4f 100644
 --- a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 +++ b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 @@ -26,6 +26,7 @@ pub(crate) mod tabs;
@@ -2558,37 +2558,59 @@ index 0d29d7b..0ca6877 100644
  static CARD_USER: AtomicUsize = AtomicUsize::new(0);
  static MEMBER_SINCE_TRAMP: AtomicUsize = AtomicUsize::new(0);
  #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
-@@ -1200,26 +1201,9 @@ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
-     }
+@@ -36,6 +37,7 @@ static SCOPE_APP: AtomicUsize = AtomicUsize::new(0);
+ static SCOPE_SIDE_BAR: AtomicBool = AtomicBool::new(false);
+ static CARD_MODE: AtomicUsize = AtomicUsize::new(0);
+ static MEMBER_SINCE_SHOWN: AtomicBool = AtomicBool::new(false);
++static IN_POPOUT: AtomicBool = AtomicBool::new(false);
+ static BEFORE_ROLES: AtomicBool = AtomicBool::new(false);
+ #[cfg(all(windows, target_arch = "x86_64"))]
+ static ROLE_SECTION: AtomicUsize = AtomicUsize::new(0);
+@@ -1182,14 +1184,13 @@ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
+     let collections_shown = COLLECTIONS_SHOWN.swap(false, Ordering::Relaxed);
+     #[cfg(not(all(windows, target_arch = "x86_64")))]
+     let collections_shown = false;
+-    if !MEMBER_SINCE_SHOWN.swap(false, Ordering::Relaxed) {
+-        let placement = if activity || collections_shown || BEFORE_ROLES.load(Ordering::Relaxed) {
+-            Placement::Sections
+-        } else {
+-            Placement::All
+-        };
+-        eq_profile_any_post(out, user_id, side_bar, placement);
+-    }
++    MEMBER_SINCE_SHOWN.store(false, Ordering::Relaxed);
++    let placement = if activity || collections_shown || BEFORE_ROLES.load(Ordering::Relaxed) || had_activity(user_id, side_bar) {
++        Placement::Sections
++    } else {
++        Placement::All
++    };
++    eq_profile_any_post(out, user_id, side_bar, placement);
+     let mut registry = REGISTRY.lock().unwrap_or_else(|error| error.into_inner());
+     if let Some(profile) = registry.profiles.get_mut(&(user_id, View::Card(side_bar)))
+         && profile.has_activity != activity
+@@ -1201,6 +1202,11 @@ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
  }
  
--extern "C" fn eq_member_since_post(out: *mut [u64; 4]) {
--    let user_id = SCOPE_USER.load(Ordering::Relaxed);
--    if user_id == 0 {
--        return;
--    }
--    // SAFETY: the dates builder has returned its Option<AnyElement> in this slot.
--    if out.is_null() || unsafe { (*out)[0] } == 0 {
--        return;
--    }
--    MEMBER_SINCE_SHOWN.store(true, Ordering::Relaxed);
--    let side_bar = SCOPE_SIDE_BAR.load(Ordering::Relaxed);
--    let placement = if BEFORE_ROLES.load(Ordering::Relaxed)
--        || ACTIVITY_SHOWN.load(Ordering::Relaxed)
--        || had_activity(user_id, side_bar)
--    {
--        Placement::Sections
--    } else {
--        Placement::All
--    };
--    eq_profile_any_post(out, user_id, side_bar, placement);
-+extern "C" fn eq_member_since_post(_out: *mut [u64; 4]) {
-+    // Profile sections are appended to the popout body itself. The member-since row is
-+    // clipped to a fixed height in the account popout, which hid them there.
- }
- 
- fn had_activity(user: u64, side_bar: bool) -> bool {
-@@ -1853,6 +1837,45 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
+ extern "C" fn eq_member_since_post(out: *mut [u64; 4]) {
++    if IN_POPOUT.load(Ordering::Relaxed) {
++        // The popout body appends sections at its root; inserting into the fixed-height
++        // member-since row clipped them in the account popout.
++        return;
++    }
+     let user_id = SCOPE_USER.load(Ordering::Relaxed);
+     if user_id == 0 {
+         return;
+@@ -1824,7 +1830,9 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
+     SCOPE_USER.store(user, Ordering::Relaxed);
+     // SAFETY: `cx` is the card's `&mut Context`, which starts with its `&mut App`.
+     SCOPE_APP.store(unsafe { (cx as *const usize).read() }, Ordering::Relaxed);
++    IN_POPOUT.store(true, Ordering::Relaxed);
+     let result = original(out, card, a, b, cx);
++    IN_POPOUT.store(false, Ordering::Relaxed);
+     SCOPE_USER.store(0, Ordering::Relaxed);
+     eq_profile_popout_post(out.cast(), user);
+     #[cfg(windows)]
+@@ -1853,6 +1861,45 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
      result
  }
  
@@ -2634,7 +2656,7 @@ index 0d29d7b..0ca6877 100644
  #[cfg(all(target_arch = "x86_64", windows))]
  extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize, cx: usize) -> *mut u8 {
      // SAFETY: set before the entry is patched.
-@@ -1862,9 +1885,6 @@ extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize,
+@@ -1862,9 +1909,6 @@ extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize,
      result
  }
  
@@ -2644,7 +2666,7 @@ index 0d29d7b..0ca6877 100644
  #[cfg(all(target_arch = "x86_64", not(windows)))]
  #[allow(clippy::too_many_arguments)]
  extern "C-unwind" fn about_detour(
-@@ -1912,6 +1932,15 @@ pub fn install(image: &Image) -> String {
+@@ -1912,6 +1956,15 @@ pub fn install(image: &Image) -> String {
      );
      let member_since = locate_member_since(image, bodies.popout_any);
      if let Ok(found) = member_since {
@@ -2660,7 +2682,7 @@ index 0d29d7b..0ca6877 100644
          #[cfg(any(windows, target_os = "linux"))]
          MODAL_DATES.store(found.modal_app, Ordering::Release);
          targets.push((
-@@ -1995,6 +2024,7 @@ pub fn install(image: &Image) -> String {
+@@ -1995,6 +2048,7 @@ pub fn install(image: &Image) -> String {
          }
          Err((target, err)) => {
              MEMBER_SINCE_TRAMP.store(0, Ordering::Relaxed);
