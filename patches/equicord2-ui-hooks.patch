@@ -837,14 +837,29 @@ index 22962bc..6a26b59 100644
          }
      };
 diff --git a/crates/equicord-loader/src/components/gpui/modal.rs b/crates/equicord-loader/src/components/gpui/modal.rs
-index 5ac1e0a..139ed0c 100644
+index 5ac1e0a..59c242c 100644
 --- a/crates/equicord-loader/src/components/gpui/modal.rs
 +++ b/crates/equicord-loader/src/components/gpui/modal.rs
-@@ -1450,8 +1450,21 @@ unsafe extern "C-unwind" fn render_view(
+@@ -1179,6 +1179,7 @@ pub fn open_custom_view_modal(name: impl Into<Cow<'static, str>>, size: u8, cont
+     if VIEWS.get().is_none() || entity_read().is_none() || WORKSPACE.load(Ordering::Relaxed) == 0 {
+         return false;
+     }
++    crate::components::plugin_modal::clear_plugin_view();
+     CURRENT_MODAL_SIZE.store(size.min(MODAL_SIZE_XL), Ordering::Relaxed);
+     *SHOWN.lock().unwrap_or_else(|err| err.into_inner()) = Some((name.into(), content));
+     crate::plugin_api::notifications::run_on_app(move |app| {
+@@ -1450,8 +1451,28 @@ unsafe extern "C-unwind" fn render_view(
      RENDER_APP.store(_app as usize, Ordering::Relaxed);
      RENDER_WINDOW.store(window as usize, Ordering::Relaxed);
      let _render_guard = RenderCtxGuard;
 -    let mut body = super::render_with_app(_app, || Gpui.block_presses_behind(content(&Gpui, &name)));
++    if crate::components::plugin_modal::is_plugin_view() && !crate::components::plugin_modal::has_active_modal() {
++        // The plugin modal closed: Phoenix can render the view one more time before it is
++        // removed. Return an empty frame instead of a titled host Modal shell.
++        let empty = Gpui.div();
++        Gpui.into_any(empty, sret);
++        return sret;
++    }
 +    let overlay = crate::components::plugin_modal::is_overlay_modal();
 +    let mut body = super::render_with_app(_app, || {
 +        if overlay {
@@ -1022,7 +1037,7 @@ index 173ac8b..a85c86a 100644
      pub fn group(&self, mut div: Div, name: &'static str) -> Div {
          let (Some(&(group, _)), Some(&(_, interactivity_off))) = (GROUP.get(), OVERLAY.get()) else {
 diff --git a/crates/equicord-loader/src/components/plugin_modal.rs b/crates/equicord-loader/src/components/plugin_modal.rs
-index 59ce609..0d938f8 100644
+index 59ce609..eaca6c4 100644
 --- a/crates/equicord-loader/src/components/plugin_modal.rs
 +++ b/crates/equicord-loader/src/components/plugin_modal.rs
 @@ -110,9 +110,9 @@ const SMALL: u8 = 1;
@@ -1262,7 +1277,7 @@ index 59ce609..0d938f8 100644
      let modal_size = parse_size(size);
      #[cfg(test)]
      OPENED.lock().unwrap_or_else(|e| e.into_inner()).push(body.clone());
-@@ -444,6 +640,7 @@ pub fn open_custom(id: u64, owner: String, title: String, size: Option<&str>, bo
+@@ -444,11 +640,12 @@ pub fn open_custom(id: u64, owner: String, title: String, size: Option<&str>, bo
              size: modal_size,
              body,
              footer,
@@ -1270,6 +1285,12 @@ index 59ce609..0d938f8 100644
          });
      emit_modal_close(prev);
      Gpui::reset_scroll_boxes();
+     forget_places();
+-    if !open_custom_view_modal(shown_title, modal_size, render_active_modal) {
++    if !open_plugin_view_modal(shown_title, modal_size, render_active_modal) {
+         *ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+         return false;
+     }
 @@ -554,6 +751,7 @@ pub fn update_custom(
      size: Option<&str>,
      body: Option<Value>,
@@ -1288,7 +1309,7 @@ index 59ce609..0d938f8 100644
      let next_title = active.title.clone();
      let next_size = active.size;
      drop(guard);
-@@ -659,6 +860,7 @@ pub fn open_scrollable_alert(title: String, message: String) -> bool {
+@@ -659,11 +860,12 @@ pub fn open_scrollable_alert(title: String, message: String) -> bool {
              size: MODAL_SIZE_LG,
              body,
              footer,
@@ -1296,7 +1317,13 @@ index 59ce609..0d938f8 100644
          });
      emit_modal_close(prev);
      Gpui::reset_scroll_boxes();
-@@ -716,6 +918,7 @@ pub fn open_scrollable_confirm(id: u64, owner: String, title: String, message: S
+     forget_places();
+-    if !open_custom_view_modal(shown_title, MODAL_SIZE_LG, render_active_modal) {
++    if !open_plugin_view_modal(shown_title, MODAL_SIZE_LG, render_active_modal) {
+         *ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+         return false;
+     }
+@@ -716,11 +918,12 @@ pub fn open_scrollable_confirm(id: u64, owner: String, title: String, message: S
              size: MODAL_SIZE_LG,
              body,
              footer,
@@ -1304,6 +1331,12 @@ index 59ce609..0d938f8 100644
          });
      emit_modal_close(prev);
      Gpui::reset_scroll_boxes();
+     forget_places();
+-    if !open_custom_view_modal(shown_title, MODAL_SIZE_LG, render_active_modal) {
++    if !open_plugin_view_modal(shown_title, MODAL_SIZE_LG, render_active_modal) {
+         *ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+         return false;
+     }
 @@ -757,29 +960,179 @@ pub(super) fn box_background(node: &Value) -> Option<[f32; 4]> {
      node["background"].as_str().map(|bg| parse_color(Some(bg), TRANSPARENT))
  }
@@ -1737,7 +1770,7 @@ index 59ce609..0d938f8 100644
              let variant = parse_variant(node["variant"].as_str());
              let size = match node["size"].as_str() {
                  Some("small") => SMALL,
-@@ -1514,18 +1938,201 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1514,18 +1938,225 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
                  let (_, _, bg) = Gpui::slot_icon_colors(node);
                  return g.slot_glyph_button_owned(place, action, tooltip, image, box_size, 4.0, bg, on_modal_button);
              }
@@ -1791,6 +1824,30 @@ index 59ce609..0d938f8 100644
  }
  
 +/// Whether the open custom modal asked to render as a full-window overlay.
++/// Whether the open view modal was opened by the plugin modal API rather than a host screen.
++static PLUGIN_VIEW: AtomicBool = AtomicBool::new(false);
++
++pub fn is_plugin_view() -> bool {
++    PLUGIN_VIEW.load(Ordering::Relaxed)
++}
++
++pub fn clear_plugin_view() {
++    PLUGIN_VIEW.store(false, Ordering::Relaxed);
++}
++
++pub fn open_plugin_view_modal(name: impl Into<std::borrow::Cow<'static, str>>, size: u8, content: for<'a, 'b> fn(&'a Gpui, &'b str) -> Div) -> bool {
++    // open_custom_view_modal clears the flag for host modals, so mark the view after it opens.
++    let opened = open_custom_view_modal(name, size, content);
++    if opened {
++        PLUGIN_VIEW.store(true, Ordering::Relaxed);
++    }
++    opened
++}
++
++pub fn has_active_modal() -> bool {
++    ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner()).is_some()
++}
++
 +pub fn is_overlay_modal() -> bool {
 +    ACTIVE_MODAL
 +        .lock()
@@ -1940,7 +1997,7 @@ index 59ce609..0d938f8 100644
      let min_width: Option<f32> = match modal.size {
          MODAL_SIZE_XL => Some(740.0),
          MODAL_SIZE_LG => Some(620.0),
-@@ -1786,6 +2393,7 @@ mod tests {
+@@ -1786,6 +2417,7 @@ mod tests {
              size: MODAL_SIZE_SM,
              body: json!({}),
              footer: Vec::new(),
@@ -1948,7 +2005,7 @@ index 59ce609..0d938f8 100644
          });
          assert!(current_custom(9, "Test"));
          assert!(!current_custom(8, "Test"));
-@@ -1815,7 +2423,7 @@ mod tests {
+@@ -1815,7 +2447,7 @@ mod tests {
          begin_render();
          let a = input_place("a", "save a").unwrap();
          super::super::gpui::remember_text_input(a);
@@ -2490,7 +2547,7 @@ index 33a53d4..3a65e7d 100644
      static REQUESTED: Mutex<Option<HashMap<String, Loaded>>> = Mutex::new(None);
      let mut requested = REQUESTED.lock().unwrap_or_else(|err| err.into_inner());
 diff --git a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
-index 0d29d7b..b93a8b5 100644
+index 0d29d7b..0ca6877 100644
 --- a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 +++ b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 @@ -26,6 +26,7 @@ pub(crate) mod tabs;
@@ -2501,7 +2558,37 @@ index 0d29d7b..b93a8b5 100644
  static CARD_USER: AtomicUsize = AtomicUsize::new(0);
  static MEMBER_SINCE_TRAMP: AtomicUsize = AtomicUsize::new(0);
  #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
-@@ -1853,6 +1854,45 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
+@@ -1200,26 +1201,9 @@ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
+     }
+ }
+ 
+-extern "C" fn eq_member_since_post(out: *mut [u64; 4]) {
+-    let user_id = SCOPE_USER.load(Ordering::Relaxed);
+-    if user_id == 0 {
+-        return;
+-    }
+-    // SAFETY: the dates builder has returned its Option<AnyElement> in this slot.
+-    if out.is_null() || unsafe { (*out)[0] } == 0 {
+-        return;
+-    }
+-    MEMBER_SINCE_SHOWN.store(true, Ordering::Relaxed);
+-    let side_bar = SCOPE_SIDE_BAR.load(Ordering::Relaxed);
+-    let placement = if BEFORE_ROLES.load(Ordering::Relaxed)
+-        || ACTIVITY_SHOWN.load(Ordering::Relaxed)
+-        || had_activity(user_id, side_bar)
+-    {
+-        Placement::Sections
+-    } else {
+-        Placement::All
+-    };
+-    eq_profile_any_post(out, user_id, side_bar, placement);
++extern "C" fn eq_member_since_post(_out: *mut [u64; 4]) {
++    // Profile sections are appended to the popout body itself. The member-since row is
++    // clipped to a fixed height in the account popout, which hid them there.
+ }
+ 
+ fn had_activity(user: u64, side_bar: bool) -> bool {
+@@ -1853,6 +1837,45 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
      result
  }
  
@@ -2547,7 +2634,7 @@ index 0d29d7b..b93a8b5 100644
  #[cfg(all(target_arch = "x86_64", windows))]
  extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize, cx: usize) -> *mut u8 {
      // SAFETY: set before the entry is patched.
-@@ -1862,9 +1902,6 @@ extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize,
+@@ -1862,9 +1885,6 @@ extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize,
      result
  }
  
@@ -2557,7 +2644,7 @@ index 0d29d7b..b93a8b5 100644
  #[cfg(all(target_arch = "x86_64", not(windows)))]
  #[allow(clippy::too_many_arguments)]
  extern "C-unwind" fn about_detour(
-@@ -1912,6 +1949,15 @@ pub fn install(image: &Image) -> String {
+@@ -1912,6 +1932,15 @@ pub fn install(image: &Image) -> String {
      );
      let member_since = locate_member_since(image, bodies.popout_any);
      if let Ok(found) = member_since {
@@ -2573,7 +2660,7 @@ index 0d29d7b..b93a8b5 100644
          #[cfg(any(windows, target_os = "linux"))]
          MODAL_DATES.store(found.modal_app, Ordering::Release);
          targets.push((
-@@ -1995,6 +2041,7 @@ pub fn install(image: &Image) -> String {
+@@ -1995,6 +2024,7 @@ pub fn install(image: &Image) -> String {
          }
          Err((target, err)) => {
              MEMBER_SINCE_TRAMP.store(0, Ordering::Relaxed);
