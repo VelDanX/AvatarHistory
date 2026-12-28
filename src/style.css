@@ -1391,5 +1391,7 @@
 /* Full-window AvatarHistory overlays mount outside Discord's modal tree. */
 .vc-avh-overlay-host {
     position: relative;
-    z-index: 100000;
+    /* Discord's context menu layer sits at z-index 9999; stay below it so
+     * menus opened from these overlays (gear, image, set) paint on top. */
+    z-index: 9998;
 }

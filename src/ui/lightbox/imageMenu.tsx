@@ -14,14 +14,16 @@ export function openImageContextMenu(
     deps: {
         onSet(): void;
         onPick(): void;
+        onPaste(): void;
         onDownload(): void;
+        onCopyImage(): void;
         onCopy(): void;
         onDelete(): void;
     }
 ): void {
     e.preventDefault();
     e.stopPropagation();
-    const { onSet, onPick, onDownload, onCopy, onDelete } = deps;
+    const { onSet, onPick, onPaste, onDownload, onCopyImage, onCopy, onDelete } = deps;
     ContextMenuApi.openContextMenu(e, () => (
         <Menu.Menu
             navId="vc-avh-lb-img-menu"
@@ -31,10 +33,16 @@ export function openImageContextMenu(
         >
             <Menu.MenuItem id="set-avatar" label="Set as avatar" action={onSet} />
             <Menu.MenuItem id="choose-image" label="Choose image from computer…" action={onPick} />
+            <Menu.MenuItem id="paste-image" label="Paste image from clipboard" action={onPaste} />
             <Menu.MenuItem
                 id="download"
                 label="Download"
                 action={onDownload}
+            />
+            <Menu.MenuItem
+                id="copy-image"
+                label="Copy image"
+                action={onCopyImage}
             />
             <Menu.MenuItem
                 id="copy-url"

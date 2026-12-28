@@ -31,8 +31,9 @@ import {
 } from "../../store";
 import { forgetAvatarEvidence } from "../../tracking";
 import { recordCdnSize, STAGE_SIZES, useAvatarImage } from "../useAvatarImage";
-import { applyAvatar, applyPickedAvatar, downloadAvatar, rememberCurrentAvatar } from "./actions";
+import { applyAvatar, applyPickedAvatar, copyAvatarImage, downloadAvatar, rememberCurrentAvatar } from "./actions";
 import { AvatarCropSquare, CropRect } from "./AvatarCrop";
+import { readClipboardImage } from "../imageClipboard";
 import { AvatarRail } from "./AvatarRail";
 import { ConfirmBar } from "./ConfirmBar";
 import { openGearMenu } from "./gearMenu";
@@ -432,31 +433,49 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
         setCropTarget(target);
     };
 
+    const showLocalFile = async (file: File): Promise<void> => {
+        setCropTarget(null);
+        const url = URL.createObjectURL(file);
+        let dims: { width: number; height: number; } | undefined;
+        try {
+            const img = new Image();
+            await new Promise<void>(resolve => {
+                img.onload = () => resolve();
+                img.onerror = () => resolve();
+                img.src = url;
+            });
+            if (img.naturalWidth && img.naturalHeight) dims = { width: img.naturalWidth, height: img.naturalHeight };
+        } catch { }
+        setLocalCrop(prev => {
+            if (prev) URL.revokeObjectURL(prev.url);
+            return { file, url, dims };
+        });
+        setCrop({ x: 0, y: 0, size: 1 });
+        setCropBusy(false);
+    };
+
     const openLocalCrop = async (): Promise<void> => {
         if (cropBusy) return;
         try {
             const file = await chooseFile("image/png,image/jpeg,image/webp,image/gif");
             if (!file) return;
-            setCropTarget(null);
-            const url = URL.createObjectURL(file);
-            let dims: { width: number; height: number; } | undefined;
-            try {
-                const img = new Image();
-                await new Promise<void>(resolve => {
-                    img.onload = () => resolve();
-                    img.onerror = () => resolve();
-                    img.src = url;
-                });
-                if (img.naturalWidth && img.naturalHeight) dims = { width: img.naturalWidth, height: img.naturalHeight };
-            } catch { }
-            setLocalCrop(prev => {
-                if (prev) URL.revokeObjectURL(prev.url);
-                return { file, url, dims };
-            });
-            setCrop({ x: 0, y: 0, size: 1 });
-            setCropBusy(false);
+            await showLocalFile(file);
         } catch {
             showToast({ text: "Could not open the image picker", variant: "critical" });
+        }
+    };
+
+    const openClipboardCrop = async (): Promise<void> => {
+        if (cropBusy) return;
+        try {
+            const file = await readClipboardImage();
+            if (!file) {
+                showToast({ text: "No image in clipboard", variant: "critical" });
+                return;
+            }
+            await showLocalFile(file);
+        } catch {
+            showToast({ text: "Could not read the clipboard", variant: "critical" });
         }
     };
 
@@ -530,19 +549,22 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     }
 
     const handleDownload = (): void => void downloadAvatar(userId, rec);
+    const actualCdnUrl = stageSource?.hash === rec.hash && stageSource.url.startsWith("https://cdn.discordapp.com/")
+        ? stageSource.url
+        : cdnUrl;
     const handleCopy = (): void => {
-        const actual = stageSource?.hash === rec.hash && stageSource.url.startsWith("https://cdn.discordapp.com/")
-            ? stageSource.url
-            : cdnUrl;
-        void copyWithToast(actual, "Avatar URL copied").catch(() => {
+        void copyWithToast(actualCdnUrl, "Avatar URL copied").catch(() => {
             showToast({ text: "Failed to copy avatar URL", variant: "critical" });
         });
     };
+    const handleCopyImage = (): void => void copyAvatarImage(userId, rec, actualCdnUrl);
 
     const imageMenuDeps = {
         onSet: () => openCrop({ userId, rec }),
         onPick: () => void openLocalCrop(),
+        onPaste: () => void openClipboardCrop(),
         onDownload: handleDownload,
+        onCopyImage: handleCopyImage,
         onCopy: handleCopy,
         onDelete: () => setDeleteTarget({ userId, rec }),
     };
@@ -566,6 +588,11 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
                     id="set-local-image"
                     label="Choose image from computer…"
                     action={() => void openLocalCrop()}
+                />
+                <Menu.MenuItem
+                    id="set-clipboard-image"
+                    label="Paste image from clipboard"
+                    action={() => void openClipboardCrop()}
                 />
             </Menu.Menu>
         ));

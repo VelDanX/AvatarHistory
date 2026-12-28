@@ -27,6 +27,7 @@ import {
 import { recordCdnSize } from "../useAvatarImage";
 import { buildAvatarUrlFallbacks } from "../../cdnUrl";
 import { settings } from "../../settings";
+import { copyImageToClipboard } from "../imageClipboard";
 
 const log = new Logger("AvatarHistory");
 
@@ -116,6 +117,22 @@ export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise
     } catch (e) {
         log.warn("Failed to download avatar", userId, rec.hash, e);
         showToast({ text: "Failed to download avatar", variant: "critical" });
+    }
+}
+
+export async function copyAvatarImage(userId: string, rec: AvatarRecord, sourceUrl?: string): Promise<void> {
+    try {
+        const blob = await fetchAvatarBlob(userId, rec);
+        if (!blob) {
+            showToast({ text: "Could not load the avatar image", variant: "critical" });
+            return;
+        }
+        const url = sourceUrl ?? buildAvatarUrl(userId, rec.hash, rec.format, recordCdnSize(rec, BLOB_FETCH_SIZES[0]), rec.avatarId);
+        await copyImageToClipboard(blob, url);
+        showToast({ text: "Avatar copied to clipboard", variant: "success" });
+    } catch (e) {
+        log.warn("Failed to copy avatar image", userId, rec.hash, e);
+        showToast({ text: "Failed to copy avatar image", variant: "critical" });
     }
 }
 
