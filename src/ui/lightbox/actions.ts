@@ -6,14 +6,23 @@
 
 import { RestAPI } from "@api/RestAPI";
 import { log } from "@utils/Logger";
-import { downloadToDownloads } from "@utils/native";
 
-import { blobKeyFor, ensureAvatarBlob, hasLocalBlob, isImageUnavailable, removeLocalBlob } from "../../store";
-import { avatarUrlForRecord, buildAvatarUrlFallbacks, recordCdnSize } from "../../cdnUrl";
-import { bytesToDataUrl, fetchImageBytes } from "../../sync/image";
+import { BLOB_FETCH_SIZES } from "../../config";
+import {
+    blobKeyFor,
+    ensureAvatarBlob,
+    getHistory,
+    hasLocalBlob,
+    isImageUnavailable,
+    removeLocalBlob,
+    sameHash,
+    writeLocalBlob
+} from "../../store";
+import { avatarFormatsFor, avatarUrlForRecord, buildAvatarUrlFallbacks, recordCdnSize } from "../../cdnUrl";
+import { bytesToDataUrl, fetchImageBytes, parseImageDimensions } from "../../sync/image";
 import { settings } from "../../settings";
 import { recordUserAvatar, resolveKnownUser } from "../../tracking";
-import type { AvatarRecord } from "../../store";
+import type { AvatarFormat, AvatarRecord } from "../../store";
 import { COPY_SIZE, copyText, pad2, toast } from "../common";
 
 export function copyUrlForRecord(userId: string, rec: AvatarRecord): string {
@@ -230,57 +239,103 @@ export function downloadSizeFor(rec: AvatarRecord): number | null {
     return recordCdnSize(rec, size);
 }
 
-/** Downloads the CDN copy at the configured size. Discord resizes every
- *  format itself, so a GIF stays animated and a PNG stays a PNG. */
-async function downloadAtSize(userId: string, rec: AvatarRecord, size: number, filename: string): Promise<boolean> {
-    const formats = [rec.format, ...(["png", "webp", "gif"] as const).filter(f => f !== rec.format)];
-    for (const format of formats) {
-        const urls = buildAvatarUrlFallbacks(userId, rec.hash, format, rec.avatarId, [size]);
-        for (const url of urls) {
-            const named = filename.replace(/\.[a-z0-9]+$/i, `.${format}`);
-            if (downloadToDownloads?.(url, named)) return true;
-        }
-    }
-    return false;
+function liveRecord(userId: string, rec: AvatarRecord): AvatarRecord {
+    return getHistory(userId).find(item => sameHash(item.hash, rec.hash)) ?? rec;
 }
 
-export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<void> {
+function downloadFilename(username: string, rec: AvatarRecord, format: AvatarFormat): string {
+    const date = new Date(rec.timestamp);
+    return `avatar-${username}-${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}-${rec.hash}.${format}`;
+}
+
+let downloadTempCounter = 0;
+
+/** Saves verified image bytes through a temporary host blob so the write into
+ *  Downloads is synchronous and its result is known. */
+function saveBytesToDownloads(
+    userId: string,
+    bytes: Uint8Array,
+    format: AvatarFormat,
+    filename: string
+): boolean {
+    const key = `${userId}/download-${Date.now()}-${++downloadTempCounter}.${format}`;
+    if (!writeLocalBlob(key, bytes)) return false;
+    try {
+        const hostBlobs = (globalThis as any).equicord?.blobs;
+        return Boolean(hostBlobs?.saveToDownloads?.(key, filename));
+    } finally {
+        removeLocalBlob(key);
+    }
+}
+
+/** Fetches a verified image from the CDN, at a fixed size or the original
+ *  quality fallback chain. */
+async function fetchImageForDownload(
+    userId: string,
+    rec: AvatarRecord,
+    size: number | null
+): Promise<{ bytes: Uint8Array; format: AvatarFormat; } | null> {
+    const formats = avatarFormatsFor(rec.format);
+    for (const [formatIndex, format] of formats.entries()) {
+        const sizes = size === null
+            ? (formatIndex === 0 ? BLOB_FETCH_SIZES : [BLOB_FETCH_SIZES[0]])
+            : [size];
+        const urls = buildAvatarUrlFallbacks(userId, rec.hash, format, rec.avatarId, sizes);
+        for (const url of urls) {
+            const bytes = await fetchImageBytes(url);
+            if (!bytes || !parseImageDimensions(bytes, format)) continue;
+            return { bytes, format };
+        }
+    }
+    return null;
+}
+
+export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<boolean> {
+    const initial = liveRecord(userId, rec);
     const user = resolveKnownUser(userId);
     const username = user?.username ?? userId;
-    const date = new Date(rec.timestamp);
-    const filename = `avatar-${username}-${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}-${rec.hash}.${rec.format}`;
     try {
-        const target = downloadSizeFor(rec);
+        const target = downloadSizeFor(initial);
         if (target !== null) {
-            if (await downloadAtSize(userId, rec, target, filename)) {
+            const sized = await fetchImageForDownload(userId, initial, target);
+            if (sized
+                && saveBytesToDownloads(userId, sized.bytes, sized.format, downloadFilename(username, initial, sized.format))) {
                 toast("Avatar downloaded", "success");
-                return;
+                return true;
             }
-            // The CDN no longer serves that size (a replaced avatar only keeps
-            // some variants). Fall back to the stored copy at its own size.
-            toast("Requested size unavailable, saving the original", "warning");
+            if (!sized) toast("Requested size unavailable, saving the original", "warning");
         }
-        if (!hasLocalBlob(userId, rec)) await ensureAvatarBlob(userId, rec).catch(() => false);
-        if (hasLocalBlob(userId, rec)) {
+        let current = liveRecord(userId, initial);
+        if (!hasLocalBlob(userId, current)) {
+            await ensureAvatarBlob(userId, current).catch(() => false);
+            current = liveRecord(userId, initial);
+        }
+        if (hasLocalBlob(userId, current)) {
             const hostBlobs = (globalThis as any).equicord?.blobs;
-            if (hostBlobs?.saveToDownloads?.(blobKeyFor(userId, rec.hash, rec.format), filename)) {
+            const format = current.format;
+            if (hostBlobs?.saveToDownloads?.(
+                blobKeyFor(userId, current.hash, format),
+                downloadFilename(username, current, format)
+            )) {
                 toast("Avatar downloaded", "success");
-                return;
+                return true;
             }
         }
-        if (isImageUnavailable(userId, rec)) {
-            copyText(copyUrlForRecord(userId, rec), "Failed to load image, copied URL instead", "Failed to download avatar");
-            return;
+        if (isImageUnavailable(userId, current)) {
+            copyText(copyUrlForRecord(userId, current), "Failed to load image, copied URL instead", "Failed to download avatar");
+            return false;
         }
-        if (!downloadToDownloads) {
-            toast("Failed to download avatar", "critical");
-            return;
+        const original = await fetchImageForDownload(userId, current, null);
+        if (original
+            && saveBytesToDownloads(userId, original.bytes, original.format, downloadFilename(username, current, original.format))) {
+            toast("Avatar downloaded", "success");
+            return true;
         }
-        const ok = downloadToDownloads(copyUrlForRecord(userId, rec), filename);
-        if (ok === false) toast("Failed to download avatar", "critical");
-        else toast("Downloading avatar…", "info");
+        toast("Failed to download avatar", "critical");
+        return false;
     } catch (e) {
         log.warn("Downloading avatar failed", e);
         toast("Failed to download avatar", "critical");
+        return false;
     }
 }

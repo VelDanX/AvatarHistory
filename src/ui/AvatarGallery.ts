@@ -458,8 +458,7 @@ export function handleGalleryAction(action: string): void {
             let done = 0;
             for (const entry of targets) {
                 try {
-                    await downloadAvatar(entry.userId, entry.rec);
-                    done++;
+                    if (await downloadAvatar(entry.userId, entry.rec)) done++;
                 } catch (e) {
                     log.warn("Downloading gallery avatar failed", entry.userId, entry.rec.hash, e);
                 }
