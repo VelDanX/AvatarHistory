@@ -47,7 +47,7 @@ function removeSettingsTab(): void {
     cleanupSettingsListener = null;
 }
 
-function syncSettingsTab(): void {
+function syncSettingsTab(navigate = false): void {
     const hidden = settings.store.hideSettingsTab;
     const exists = SettingsPlugin.customEntries.some(e => e.key === "equicord_avatar_history");
     let changed = false;
@@ -63,9 +63,11 @@ function syncSettingsTab(): void {
         });
         changed = true;
     }
-    // The settings modal caches its sidebar layout; reopen the current settings
-    // route so the added/removed entry is reflected immediately.
-    if (changed) {
+    // The settings modal caches its sidebar layout; reopening the current
+    // settings route refreshes it when the tab is toggled while playing.
+    // On plugin start the entry is simply registered — never open settings
+    // unasked (that used to pop the tab open on every client launch).
+    if (changed && navigate) {
         try {
             if (hidden) SettingsRouter.openUserSettings("equicord_main_panel");
             else SettingsRouter.openUserSettings("equicord_avatar_history_panel");
@@ -150,7 +152,7 @@ export default definePlugin({
         startAvatarHistory();
         syncSettingsTab();
         const onSettingsChange = (_: unknown, path: string): void => {
-            if (path === "plugins.AvatarHistory.hideSettingsTab") syncSettingsTab();
+            if (path === "plugins.AvatarHistory.hideSettingsTab") syncSettingsTab(true);
         };
         SettingsStore.addGlobalChangeListener(onSettingsChange);
         cleanupSettingsListener = () => SettingsStore.removeGlobalChangeListener(onSettingsChange);
