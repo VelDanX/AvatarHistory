@@ -1,8 +1,8 @@
 diff --git a/crates/equicord-loader/equicord.d.ts b/crates/equicord-loader/equicord.d.ts
-index 718f3e9..ed00bb9 100644
+index 25fc2ab..13adea0 100644
 --- a/crates/equicord-loader/equicord.d.ts
 +++ b/crates/equicord-loader/equicord.d.ts
-@@ -137,12 +137,12 @@ declare namespace Equicord {
+@@ -135,12 +135,12 @@ declare namespace Equicord {
      }
  
      interface UiBoxStyle {
@@ -21,7 +21,7 @@ index 718f3e9..ed00bb9 100644
          flexGrow?: number;
          flexShrink?: number;
          padding?: number;
-@@ -157,27 +157,43 @@ declare namespace Equicord {
+@@ -155,27 +155,43 @@ declare namespace Equicord {
          borderBottom?: boolean;
          borderLeft?: boolean;
          borderColor?: string;
@@ -67,7 +67,7 @@ index 718f3e9..ed00bb9 100644
          | { type: "dot"; color?: string; size?: number; }
          | { type: "badge"; text: string; color?: string; bg?: string; }
          | { type: "user_mention"; userId: string; name?: string; }
-@@ -185,7 +201,7 @@ declare namespace Equicord {
+@@ -183,7 +199,7 @@ declare namespace Equicord {
          | { type: "perm_icon"; state: "allowed" | "denied"; }
          | { type: "info_icon"; id?: string; tooltip?: string; }
          /** `width` and `height` fit the image inside that box, `height` alone fills the width and crops. */
@@ -76,7 +76,7 @@ index 718f3e9..ed00bb9 100644
          /** Monospace lines on a code background. */
          | { type: "code"; text: string; size?: number; language?: "json"; }
          /** Text with Discord's `<t:seconds:style>` timestamp tags shown as the client shows them. */
-@@ -198,10 +214,10 @@ declare namespace Equicord {
+@@ -196,10 +212,10 @@ declare namespace Equicord {
          | { type: "color"; id: string; value: string; placeholder?: string; action: string; }
          | { type: "select"; id: string; value: string; disabled?: boolean; grow?: boolean; options: readonly { label: string; value: string; }[]; action: string; }
          | { type: "switch"; id: string; label: string; description?: string; value: boolean; disabled?: boolean; action: string; }
@@ -89,7 +89,7 @@ index 718f3e9..ed00bb9 100644
  
      interface CustomModalFooterButton {
          id?: string;
-@@ -356,6 +372,8 @@ declare namespace Equicord {
+@@ -354,6 +370,8 @@ declare namespace Equicord {
          settingsTab?: "startupTimings" | {
              render(): UiNode;
              onAction?(action: string, value?: string): void;
@@ -98,7 +98,7 @@ index 718f3e9..ed00bb9 100644
          };
          settingsAboutComponent?(): UiNode | null;
          onAboutAction?(action: string, value?: string): void;
-@@ -857,6 +875,10 @@ declare namespace Equicord {
+@@ -854,6 +872,10 @@ declare namespace Equicord {
          showItemInFolder?(path: string): boolean;
          copyToClipboard?(text: string): boolean;
          readClipboard?(): string;
@@ -109,7 +109,7 @@ index 718f3e9..ed00bb9 100644
          toggleDevTools?(): boolean;
          resolveTimeZone?(zone?: string, ms?: number): {
              valid: boolean;
-@@ -1387,6 +1409,8 @@ declare const equicord: {
+@@ -1384,6 +1406,8 @@ declare const equicord: {
      };
      openSettingsTab(): boolean;
      refreshSettingsTab(): void;
@@ -118,7 +118,7 @@ index 718f3e9..ed00bb9 100644
      iconNames(): string[];
      definePlugin(plugin: Equicord.Plugin): void;
      definePluginSettings<const D extends Equicord.Options>(def: D, checks?: Equicord.SettingsChecks<D>): Equicord.Settings<D>;
-@@ -1605,6 +1629,8 @@ declare const equicord: {
+@@ -1602,6 +1626,8 @@ declare const equicord: {
                  size?: "sm" | "md" | "lg" | "xl";
                  body: Equicord.UiNode;
                  footer?: readonly Equicord.CustomModalFooterButton[];
@@ -419,7 +419,7 @@ index 0000000..147723c
 +    }
 +}
 diff --git a/crates/equicord-loader/src/bridge/engine.rs b/crates/equicord-loader/src/bridge/engine.rs
-index c61571b..7b83216 100644
+index 9d14002..6f60fc6 100644
 --- a/crates/equicord-loader/src/bridge/engine.rs
 +++ b/crates/equicord-loader/src/bridge/engine.rs
 @@ -1,5 +1,6 @@
@@ -578,10 +578,10 @@ index c61571b..7b83216 100644
      host.set(
          "modalOp",
 diff --git a/crates/equicord-loader/src/bridge/host.rs b/crates/equicord-loader/src/bridge/host.rs
-index 2c27b4a..da8da5f 100644
+index df55f49..e08186f 100644
 --- a/crates/equicord-loader/src/bridge/host.rs
 +++ b/crates/equicord-loader/src/bridge/host.rs
-@@ -778,6 +778,13 @@ pub(super) fn settings_tab(owner: &str, op: &str) -> bool {
+@@ -764,6 +764,13 @@ pub(super) fn settings_tab(owner: &str, op: &str) -> bool {
              let _ = crate::plugin_api::notifications::on_app(gpui::Gpui::notify_current_view);
              let _ = gpui::redraw_view();
          }
@@ -595,7 +595,7 @@ index 2c27b4a..da8da5f 100644
          _ => return false,
      }
      true
-@@ -1234,8 +1241,9 @@ pub(super) fn modal_op(owner: &str, op: &str, payload: &str) -> String {
+@@ -1219,8 +1226,9 @@ pub(super) fn modal_op(owner: &str, op: &str, payload: &str) -> String {
              let size = payload["size"].as_str();
              let body = payload["body"].clone();
              let footer = payload["footer"].as_array().cloned().unwrap_or_default();
@@ -606,7 +606,7 @@ index 2c27b4a..da8da5f 100644
              #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
              let opened = false;
              json!({ "ok": true, "native": opened, "id": id })
-@@ -1246,8 +1254,9 @@ pub(super) fn modal_op(owner: &str, op: &str, payload: &str) -> String {
+@@ -1231,8 +1239,9 @@ pub(super) fn modal_op(owner: &str, op: &str, payload: &str) -> String {
              let size = payload["size"].as_str();
              let body = payload.get("body").cloned();
              let footer = payload["footer"].as_array().cloned();
@@ -670,7 +670,7 @@ index b134afa..bab9126 100644
  
  #[cfg(windows)]
 diff --git a/crates/equicord-loader/src/bridge/prelude.js b/crates/equicord-loader/src/bridge/prelude.js
-index 19cc901..9d57a16 100644
+index 19be3b4..8f0e9d7 100644
 --- a/crates/equicord-loader/src/bridge/prelude.js
 +++ b/crates/equicord-loader/src/bridge/prelude.js
 @@ -319,6 +319,47 @@
@@ -763,7 +763,7 @@ index 19cc901..9d57a16 100644
              });
          })(),
          notices: (() => {
-@@ -3215,7 +3263,12 @@
+@@ -3212,7 +3260,12 @@
              if (plugin.renderMemberListDecorator) addMemberListDecorator(manifest.name, plugin.renderMemberListDecorator.bind(plugin));
              const result = plugin.start?.();
              if (result instanceof Promise) result.catch(error => log.error("start:", error));
@@ -777,7 +777,7 @@ index 19cc901..9d57a16 100644
          },
          stop() {
              guard("stop", () => plugin.stop?.());
-@@ -3322,6 +3375,7 @@
+@@ -3319,6 +3372,7 @@
              if (cloud) return error === undefined ? resolve(parsed.value ?? undefined) : reject(new Error(error));
              if (file) {
                  if (error !== undefined) return reject(new Error(error));
@@ -848,7 +848,7 @@ index 22962bc..6a26b59 100644
          }
      };
 diff --git a/crates/equicord-loader/src/components/gpui/mod.rs b/crates/equicord-loader/src/components/gpui/mod.rs
-index 60f2b06..4f17c58 100644
+index 0300fa8..4d0abc7 100644
 --- a/crates/equicord-loader/src/components/gpui/mod.rs
 +++ b/crates/equicord-loader/src/components/gpui/mod.rs
 @@ -367,6 +367,32 @@ static MENU_MOVEMENT: OnceLock<usize> = OnceLock::new();
@@ -988,7 +988,7 @@ index 60f2b06..4f17c58 100644
      fn locates_clipboard() {
          for variable in ["EQUICORD_TEST_PE", "EQUICORD_TEST_ELF", "EQUICORD_TEST_MACHO"] {
 diff --git a/crates/equicord-loader/src/components/gpui/modal.rs b/crates/equicord-loader/src/components/gpui/modal.rs
-index 17a7faa..9fb57ab 100644
+index 5ac1e0a..59c242c 100644
 --- a/crates/equicord-loader/src/components/gpui/modal.rs
 +++ b/crates/equicord-loader/src/components/gpui/modal.rs
 @@ -1179,6 +1179,7 @@ pub fn open_custom_view_modal(name: impl Into<Cow<'static, str>>, size: u8, cont
@@ -1231,10 +1231,10 @@ index a1f32fd..ba33970 100644
          // SAFETY: `new`'s contract keeps the box live on this thread.
          unsafe { self.0.add(STRONG).cast::<usize>().read() }
 diff --git a/crates/equicord-loader/src/components/gpui/widgets.rs b/crates/equicord-loader/src/components/gpui/widgets.rs
-index a6ad41a..23e1a71 100644
+index 173ac8b..a85c86a 100644
 --- a/crates/equicord-loader/src/components/gpui/widgets.rs
 +++ b/crates/equicord-loader/src/components/gpui/widgets.rs
-@@ -1387,6 +1387,61 @@ impl Gpui {
+@@ -1360,6 +1360,61 @@ impl Gpui {
          max_height: Option<f32>,
          width: Option<f32>,
          grow: bool,
@@ -1296,7 +1296,7 @@ index a6ad41a..23e1a71 100644
          mut content: Div,
      ) -> Div {
          content = self.style(content, |style| {
-@@ -1404,7 +1459,7 @@ impl Gpui {
+@@ -1377,7 +1432,7 @@ impl Gpui {
                  style.flex_grow(1.0);
                  style.px::<1>(style.layout.min_size, 0.0);
              }
@@ -1305,7 +1305,7 @@ index a6ad41a..23e1a71 100644
          });
          let (Some(&(_, _, _, Some(field), _)), Some(&(_, interactivity_off))) = (HOVER.get(), OVERLAY.get()) else {
              return content;
-@@ -1419,10 +1474,14 @@ impl Gpui {
+@@ -1392,10 +1447,14 @@ impl Gpui {
              let rc = *map.entry(id).or_insert_with(|| {
                  let allocate: extern "C" fn(usize, usize) -> *mut usize = transmute(controls.builders.allocate);
                  let ptr = allocate(size_of::<[usize; 4]>(), align_of::<usize>());
@@ -1321,7 +1321,7 @@ index a6ad41a..23e1a71 100644
                  ScrollOffset::new(rc.cast()).retain();
                  let interactivity = content
                      .0
-@@ -1825,6 +1884,41 @@ impl Gpui {
+@@ -1778,6 +1837,41 @@ impl Gpui {
          div
      }
  
@@ -1364,7 +1364,7 @@ index a6ad41a..23e1a71 100644
      pub fn group(&self, mut div: Div, name: &'static str) -> Div {
          let (Some(&(group, _)), Some(&(_, interactivity_off))) = (GROUP.get(), OVERLAY.get()) else {
 diff --git a/crates/equicord-loader/src/components/plugin_modal.rs b/crates/equicord-loader/src/components/plugin_modal.rs
-index 2f48df1..0ffe040 100644
+index 59ce609..40457a7 100644
 --- a/crates/equicord-loader/src/components/plugin_modal.rs
 +++ b/crates/equicord-loader/src/components/plugin_modal.rs
 @@ -110,9 +110,9 @@ const SMALL: u8 = 1;
@@ -1395,7 +1395,7 @@ index 2f48df1..0ffe040 100644
  
  fn parse_size(raw: Option<&str>) -> u8 {
      match raw.unwrap_or("lg") {
-@@ -326,10 +332,197 @@ fn on_modal_slide(arg: &str, fraction: f32, _: *mut c_void) {
+@@ -314,10 +320,197 @@ fn on_modal_slide(arg: &str, fraction: f32, _: *mut c_void) {
      }
  }
  
@@ -1593,7 +1593,7 @@ index 2f48df1..0ffe040 100644
  fn on_modal_input(place: &'static str, value: &str) {
      if let Some(action) = input_action(place) {
          dispatch_modal_action(&action, Some(value), None);
-@@ -437,7 +630,15 @@ fn emit_modal_close(closed: Option<ActivePluginModal>) {
+@@ -425,7 +618,15 @@ fn emit_modal_close(closed: Option<ActivePluginModal>) {
      }
  }
  
@@ -1610,7 +1610,7 @@ index 2f48df1..0ffe040 100644
      let modal_size = parse_size(size);
      #[cfg(test)]
      OPENED.lock().unwrap_or_else(|e| e.into_inner()).push(body.clone());
-@@ -456,11 +657,12 @@ pub fn open_custom(id: u64, owner: String, title: String, size: Option<&str>, bo
+@@ -444,11 +645,12 @@ pub fn open_custom(id: u64, owner: String, title: String, size: Option<&str>, bo
              size: modal_size,
              body,
              footer,
@@ -1624,7 +1624,7 @@ index 2f48df1..0ffe040 100644
          *ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
          return false;
      }
-@@ -566,6 +768,7 @@ pub fn update_custom(
+@@ -554,6 +756,7 @@ pub fn update_custom(
      size: Option<&str>,
      body: Option<Value>,
      footer: Option<Vec<Value>>,
@@ -1632,7 +1632,7 @@ index 2f48df1..0ffe040 100644
  ) -> bool {
      let mut guard = ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner());
      let Some(active) = guard.as_mut() else {
-@@ -589,6 +792,9 @@ pub fn update_custom(
+@@ -577,6 +780,9 @@ pub fn update_custom(
      if let Some(f) = footer {
          active.footer = f;
      }
@@ -1642,7 +1642,7 @@ index 2f48df1..0ffe040 100644
      let next_title = active.title.clone();
      let next_size = active.size;
      drop(guard);
-@@ -671,11 +877,12 @@ pub fn open_scrollable_alert(title: String, message: String) -> bool {
+@@ -659,11 +865,12 @@ pub fn open_scrollable_alert(title: String, message: String) -> bool {
              size: MODAL_SIZE_LG,
              body,
              footer,
@@ -1656,7 +1656,7 @@ index 2f48df1..0ffe040 100644
          *ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
          return false;
      }
-@@ -728,11 +935,12 @@ pub fn open_scrollable_confirm(id: u64, owner: String, title: String, message: S
+@@ -716,11 +923,12 @@ pub fn open_scrollable_confirm(id: u64, owner: String, title: String, message: S
              size: MODAL_SIZE_LG,
              body,
              footer,
@@ -1670,7 +1670,7 @@ index 2f48df1..0ffe040 100644
          *ACTIVE_MODAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
          return false;
      }
-@@ -769,29 +977,179 @@ pub(super) fn box_background(node: &Value) -> Option<[f32; 4]> {
+@@ -757,29 +965,179 @@ pub(super) fn box_background(node: &Value) -> Option<[f32; 4]> {
      node["background"].as_str().map(|bg| parse_color(Some(bg), TRANSPARENT))
  }
  
@@ -1866,7 +1866,7 @@ index 2f48df1..0ffe040 100644
          }
          if let Some(grow) = node["flexGrow"].as_f64() {
              style.flex_grow(grow as f32);
-@@ -818,6 +1176,17 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
+@@ -806,6 +1164,17 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
          }
          if let Some(bg) = background {
              style.background(bg);
@@ -1884,7 +1884,7 @@ index 2f48df1..0ffe040 100644
          }
          let border_all = node["border"].as_bool() == Some(true);
          let border_top = node["borderTop"].as_bool() == Some(true);
-@@ -825,20 +1194,21 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
+@@ -813,20 +1182,21 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
          let border_bottom = node["borderBottom"].as_bool() == Some(true);
          let border_left = node["borderLeft"].as_bool() == Some(true);
          if border_all || border_top || border_right || border_bottom || border_left {
@@ -1911,7 +1911,7 @@ index 2f48df1..0ffe040 100644
                  }
              }
              style.put(style.layout.border_color, 1u32);
-@@ -853,16 +1223,30 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
+@@ -841,16 +1211,30 @@ pub(super) fn apply_box_style(g: &Gpui, mut div: Div, node: &Value) -> (Div, Opt
          if hover {
              style.put(style.layout.mouse_cursor, 5u8);
          }
@@ -1946,7 +1946,7 @@ index 2f48df1..0ffe040 100644
      if let Some(action) = node["pressAction"].as_str().filter(|s| !s.is_empty()) {
          div = g.attach_left_press_owned(div, action, on_modal_click);
      }
-@@ -870,10 +1254,10 @@ fn modal_box(g: &Gpui, div: Div, node: &Value) -> Div {
+@@ -858,10 +1242,10 @@ fn modal_box(g: &Gpui, div: Div, node: &Value) -> Div {
          div = g.attach_left_click_owned(div, action, on_modal_click);
      }
      if let Some(action) = node["contextAction"].as_str().filter(|s| !s.is_empty()) {
@@ -1961,7 +1961,7 @@ index 2f48df1..0ffe040 100644
      }
      div
  }
-@@ -1024,7 +1408,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1012,7 +1396,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
                      dispatch_modal_action("grid-pointer", Some(&format!("{kind},{x:.5},{y:.5}")), None);
                  });
              }
@@ -1970,7 +1970,7 @@ index 2f48df1..0ffe040 100644
          }
          "row" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
-@@ -1054,14 +1438,25 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1042,14 +1426,25 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              for child in node["children"].as_array().into_iter().flatten() {
                  container = g.child(container, render_node(g, child, depth + 1));
              }
@@ -1998,10 +1998,10 @@ index 2f48df1..0ffe040 100644
              inner = g.style(inner, |style| {
                  if let Some(p) = node["padding"].as_f64() {
                      style.px::<4>(style.layout.padding, p as f32);
-@@ -1089,9 +1484,14 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
-                     height = Some(height.map_or(available, |h| h.min(available)));
-                 }
+@@ -1072,9 +1467,14 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+                 height = Some(height.map_or(available, |h| h.min(available)));
              }
+             let max_height = node["maxHeight"].as_f64().map(|v| v as f32);
 -            let width = node["width"].as_f64().map(|v| v as f32);
 +            let width = node["width"].as_f64().map(|v| v as f32).or_else(|| pixel_length(&node["width"]));
              let grow = node["flexGrow"].as_f64().is_some_and(|v| v > 0.0);
@@ -2015,7 +2015,7 @@ index 2f48df1..0ffe040 100644
          }
          "select" => {
              let id = node["id"].as_str().unwrap_or("select");
-@@ -1157,7 +1557,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1132,7 +1532,7 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              for child in node["children"].as_array().into_iter().flatten() {
                  container = g.child(container, render_node(g, child, depth + 1));
              }
@@ -2024,10 +2024,10 @@ index 2f48df1..0ffe040 100644
          }
          "divider" => {
              if node["vertical"].as_bool() == Some(true) {
-@@ -1241,7 +1641,10 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1215,7 +1615,10 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+             let size = node["size"].as_f64().unwrap_or(14.0) as f32;
              let weight = node["weight"].as_f64().unwrap_or(0.0) as f32;
-             let raw = node["color"].as_str();
-             let color = node_text_color(g, raw, parse_color(raw, TEXT));
+             let color = parse_color(node["color"].as_str(), TEXT);
 -            let label = g.text(text, size, weight, color);
 +            let mut label = g.text(text, size, weight, color);
 +            if let Some(hover) = node["hoverColor"].as_str() {
@@ -2036,7 +2036,7 @@ index 2f48df1..0ffe040 100644
              let width = node["width"].as_f64().filter(|&w| w > 0.0);
              let grow = node["flexGrow"].as_f64().is_some_and(|v| v > 0.0);
              if width.is_some() || grow {
-@@ -1329,7 +1732,8 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1303,7 +1706,8 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              if let Some(icon_path) = g.valid_icon(node) {
                  let size = node["size"].as_f64().unwrap_or(16.0) as f32;
                  let color = parse_color(node["color"].as_str(), MUTED);
@@ -2046,7 +2046,7 @@ index 2f48df1..0ffe040 100644
              } else {
                  g.div()
              }
-@@ -1367,18 +1771,39 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1341,18 +1745,39 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
                  });
                  return g.child(frame, g.animated_cover(asset, w, h, radius, hasher.finish()));
              }
@@ -2098,7 +2098,7 @@ index 2f48df1..0ffe040 100644
          }
          "code" => {
              let size = node["size"].as_f64().unwrap_or(13.0) as f32;
-@@ -1508,7 +1933,8 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1481,7 +1906,8 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
              let Some(place) = button_place(PlaceKind::Button, name, action) else {
                  return g.div();
              };
@@ -2108,7 +2108,7 @@ index 2f48df1..0ffe040 100644
              let variant = parse_variant(node["variant"].as_str());
              let size = match node["size"].as_str() {
                  Some("small") => SMALL,
-@@ -1550,18 +1976,225 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
+@@ -1514,18 +1940,225 @@ pub(super) fn render_node(g: &Gpui, node: &Value, depth: usize) -> Div {
                  let (_, _, bg) = Gpui::slot_icon_colors(node);
                  return g.slot_glyph_button_owned(place, action, tooltip, image, box_size, 4.0, bg, on_modal_button);
              }
@@ -2335,7 +2335,7 @@ index 2f48df1..0ffe040 100644
      let min_width: Option<f32> = match modal.size {
          MODAL_SIZE_XL => Some(740.0),
          MODAL_SIZE_LG => Some(620.0),
-@@ -1822,6 +2455,7 @@ mod tests {
+@@ -1786,6 +2419,7 @@ mod tests {
              size: MODAL_SIZE_SM,
              body: json!({}),
              footer: Vec::new(),
@@ -2343,7 +2343,7 @@ index 2f48df1..0ffe040 100644
          });
          assert!(current_custom(9, "Test"));
          assert!(!current_custom(8, "Test"));
-@@ -1851,7 +2485,7 @@ mod tests {
+@@ -1815,7 +2449,7 @@ mod tests {
          begin_render();
          let a = input_place("a", "save a").unwrap();
          super::super::gpui::remember_text_input(a);
@@ -2399,10 +2399,10 @@ index d73e7fe..cafeadf 100644
  
      #[test]
 diff --git a/crates/equicord-loader/src/components/settings/tabs/plugins.rs b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
-index fe439fb..013198c 100644
+index ba21510..0b0c230 100644
 --- a/crates/equicord-loader/src/components/settings/tabs/plugins.rs
 +++ b/crates/equicord-loader/src/components/settings/tabs/plugins.rs
-@@ -1410,9 +1410,6 @@ fn box_action(next: NextPlace, slot: &str, owner: &str, id: &str, node: &Value)
+@@ -1408,9 +1408,6 @@ fn box_action(next: NextPlace, slot: &str, owner: &str, id: &str, node: &Value)
      if slot == "profile_tab" {
          return Some(action_token(slot, owner, id, action));
      }
@@ -2412,46 +2412,25 @@ index fe439fb..013198c 100644
      control(next, slot, owner, id, action).map(|(_, token)| token)
  }
  
-@@ -1598,22 +1595,23 @@ fn render_extension_tree(
+@@ -1583,14 +1580,10 @@ pub(crate) fn render_extension_node_at(
                  };
                  row(g, gap, justify)
              };
 -            let mut background = None;
--            if slot == "profile_tab" || full_width {
+-            if slot == "profile_tab" {
 -                (container, background) = crate::components::plugin_modal::apply_box_style(g, container, node);
--                if full_width && node["background"] == "theme:deleted" {
--                    let mut color = g.theme_color("text-danger").unwrap_or(RED);
--                    color[3] *= 0.15;
--                    container = g.style(container, |style| style.background(color));
--                }
--                if full_width && kind == "row" && node["align"] == "start" {
--                    container = g.style(container, |style| style.put(style.layout.align_items, START));
--                }
 -            } else if kind == "row"
 -                && let Some(width) = node["width"].as_f64()
 -            {
-+            let deleted_tint = if full_width && node["background"] == "theme:deleted" {
-+                let mut color = g.theme_color("text-danger").unwrap_or(RED);
-+                color[3] *= 0.15;
-+                Some(color)
-+            } else {
-+                None
-+            };
-+            let background = crate::components::plugin_modal::box_background(node).or(deleted_tint);
++            let background = crate::components::plugin_modal::box_background(node);
 +            container = crate::components::plugin_modal::style_box(g, container, node);
-+            if let Some(color) = deleted_tint {
-+                container = g.style(container, |style| style.background(color));
-+            }
-+            if full_width && kind == "row" && node["align"] == "start" {
-+                container = g.style(container, |style| style.put(style.layout.align_items, START));
-+            }
 +            if kind == "row" && node["width"].as_f64().is_some() {
                  container = g.style(container, |style| {
 -                    style.px::<1>(style.layout.size, width.clamp(0.0, 4096.0) as f32);
                      style.px::<1>(style.layout.min_size, 0.0);
                      style.flex_shrink(1.0);
                  });
-@@ -1633,6 +1631,21 @@ fn render_extension_tree(
+@@ -1610,6 +1603,21 @@ pub(crate) fn render_extension_node_at(
                  }
                  container = g.child(container, rendered);
              }
@@ -2473,7 +2452,7 @@ index fe439fb..013198c 100644
              let primary = box_action(next, slot, owner, id, node);
              if let Some(token) = &primary {
                  if node["children"][0]["type"] == "avatar"
-@@ -1729,10 +1742,16 @@ fn render_extension_tree(
+@@ -1706,10 +1714,16 @@ pub(crate) fn render_extension_node_at(
          "icon" => {
              if let Some(icon_path) = g.valid_icon(node) {
                  let size = node["size"].as_f64().unwrap_or(16.0) as f32;
@@ -2491,7 +2470,7 @@ index fe439fb..013198c 100644
                  let icon = g.hover_icon(icon_path, size, color, hover);
                  let icon = if let Some(tooltip) = node["tooltip"].as_str().filter(|text| !text.is_empty())
                      && let Some(place) = next()
-@@ -1796,15 +1815,19 @@ fn render_extension_tree(
+@@ -1773,15 +1787,19 @@ pub(crate) fn render_extension_node_at(
              box_div
          }
          "image" if matches!(slot, "message_accessory" | "profile_section") => {
@@ -2518,9 +2497,9 @@ index fe439fb..013198c 100644
              if let Some(height) = node["height"].as_f64() {
                  return g.animated_cover_fill_width(asset, height as f32, radius, 0);
              }
-@@ -1821,6 +1844,9 @@ fn render_extension_tree(
+@@ -1798,6 +1816,9 @@ pub(crate) fn render_extension_node_at(
                  .foreground(raw)
-                 .unwrap_or_else(|| crate::components::plugin_modal::node_text_color(g, raw, extension_text_color(raw)));
+                 .unwrap_or_else(|| extension_text_color(raw));
              let mut label = g.text(text, size, weight, color);
 +            if let Some(hover) = node["hoverColor"].as_str() {
 +                label = g.hover_text_color(label, crate::components::plugin_modal::parse_color(Some(hover), color));
@@ -2528,7 +2507,7 @@ index fe439fb..013198c 100644
              if let Some(width) = node["width"].as_f64() {
                  label = g.style(label, |style| style.px::<1>(style.layout.size, width as f32));
              }
-@@ -1937,6 +1963,85 @@ fn node_token(plugin: &str, key: &str, action: &str, node: &Value) -> Result<&'s
+@@ -1914,6 +1935,85 @@ fn node_token(plugin: &str, key: &str, action: &str, node: &Value) -> Result<&'s
      }
  }
  
@@ -2614,7 +2593,7 @@ index fe439fb..013198c 100644
  pub(in crate::components::settings) fn render_ui_node(
      g: &Gpui,
      plugin: &'static str,
-@@ -1953,10 +2058,28 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1930,10 +2030,28 @@ pub(in crate::components::settings) fn render_ui_node(
          "stack" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
              let mut stack = g.stack(gap);
@@ -2644,7 +2623,7 @@ index fe439fb..013198c 100644
          }
          "row" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
-@@ -1965,15 +2088,23 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1942,15 +2060,23 @@ pub(in crate::components::settings) fn render_ui_node(
                  Some("end") => FLEX_END,
                  _ => START,
              };
@@ -2673,7 +2652,7 @@ index fe439fb..013198c 100644
          }
          "card" => {
              let gap = node["gap"].as_f64().unwrap_or(8.0) as f32;
-@@ -1990,19 +2121,113 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1960,19 +2086,113 @@ pub(in crate::components::settings) fn render_ui_node(
              for child in node["children"].as_array().into_iter().flatten() {
                  container = g.child(container, render_ui_node(g, plugin, key, child, depth + 1, scroll));
              }
@@ -2789,7 +2768,7 @@ index fe439fb..013198c 100644
          "heading" => {
              let title = node["title"].as_str().unwrap_or_default();
              let mut box_div = g.child(g.stack(4.0), g.text(title, 16.0, 500.0, TEXT));
-@@ -2019,16 +2244,27 @@ pub(in crate::components::settings) fn render_ui_node(
+@@ -1989,15 +2209,26 @@ pub(in crate::components::settings) fn render_ui_node(
                  Some("muted") => MUTED,
                  Some("danger") => RED,
                  Some("link") => LINK,
@@ -2798,7 +2777,6 @@ index fe439fb..013198c 100644
 +                Some(raw) => crate::components::plugin_modal::parse_color(Some(raw), TEXT),
 +                None => TEXT,
              };
-             let color = crate::components::plugin_modal::node_text_color(g, node["color"].as_str(), color);
 -            let label = g.text(text, size, weight, color);
 -            if let Some(width) = node["width"].as_f64().filter(|&w| w > 0.0) {
 -                let box_div = g.style(g.div(), |style| {
@@ -2853,10 +2831,10 @@ index 46d0e11..06adaf0 100644
          let at = if kind == MOUSE_MOVE { 0x04 } else { 0x08 };
          // SAFETY: a mouse_move keeps its window position in logical pixels at 0x04, a mouse_down or mouse_up at 0x08 and
 diff --git a/crates/equicord-loader/src/plugin_api/message_decorations.rs b/crates/equicord-loader/src/plugin_api/message_decorations.rs
-index ee6835a..cd07777 100644
+index 4696ba2..75448a3 100644
 --- a/crates/equicord-loader/src/plugin_api/message_decorations.rs
 +++ b/crates/equicord-loader/src/plugin_api/message_decorations.rs
-@@ -50,7 +50,7 @@ pub(crate) use native_accessories::runtime::append_nickname_icons;
+@@ -49,7 +49,7 @@ pub(crate) use native_accessories::runtime::append_nickname_icons;
  #[cfg(any(target_arch = "x86_64", all(target_os = "macos", target_arch = "aarch64")))]
  pub(crate) use native_accessories::runtime::hosts_views;
  #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
@@ -2866,7 +2844,7 @@ index ee6835a..cd07777 100644
  
  static MESSAGE_ROW_TRAMP: AtomicUsize = AtomicUsize::new(0);
 diff --git a/crates/equicord-loader/src/plugin_api/message_native_accessory_runtime.rs b/crates/equicord-loader/src/plugin_api/message_native_accessory_runtime.rs
-index f2184a2..362295c 100644
+index b3b3b48..7f3a8ac 100644
 --- a/crates/equicord-loader/src/plugin_api/message_native_accessory_runtime.rs
 +++ b/crates/equicord-loader/src/plugin_api/message_native_accessory_runtime.rs
 @@ -120,6 +120,8 @@ enum HostedContent {
@@ -2962,7 +2940,7 @@ index 33a53d4..3a65e7d 100644
      static REQUESTED: Mutex<Option<HashMap<String, Loaded>>> = Mutex::new(None);
      let mut requested = REQUESTED.lock().unwrap_or_else(|err| err.into_inner());
 diff --git a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
-index 0d29d7b..ea6c2bf 100644
+index 0d29d7b..f98c22d 100644
 --- a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 +++ b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 @@ -25,7 +25,11 @@ pub(crate) mod leyline;
@@ -2977,15 +2955,16 @@ index 0d29d7b..ea6c2bf 100644
  static CARD_USER: AtomicUsize = AtomicUsize::new(0);
  static MEMBER_SINCE_TRAMP: AtomicUsize = AtomicUsize::new(0);
  #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
-@@ -36,6 +40,7 @@ static SCOPE_APP: AtomicUsize = AtomicUsize::new(0);
+@@ -36,6 +40,8 @@ static SCOPE_APP: AtomicUsize = AtomicUsize::new(0);
  static SCOPE_SIDE_BAR: AtomicBool = AtomicBool::new(false);
  static CARD_MODE: AtomicUsize = AtomicUsize::new(0);
  static MEMBER_SINCE_SHOWN: AtomicBool = AtomicBool::new(false);
 +static IN_POPOUT: AtomicBool = AtomicBool::new(false);
++static IN_ACCOUNT_POPOUT: AtomicBool = AtomicBool::new(false);
  static BEFORE_ROLES: AtomicBool = AtomicBool::new(false);
  #[cfg(all(windows, target_arch = "x86_64"))]
  static ROLE_SECTION: AtomicUsize = AtomicUsize::new(0);
-@@ -527,6 +532,69 @@ fn hookable(image: &Image, bodies: &ProfileBodies) -> Result<(), String> {
+@@ -527,6 +533,69 @@ fn hookable(image: &Image, bodies: &ProfileBodies) -> Result<(), String> {
      Ok(())
  }
  
@@ -3055,7 +3034,7 @@ index 0d29d7b..ea6c2bf 100644
  pub fn locate_profile_bodies(image: &Image) -> Result<ProfileBodies, String> {
      let popout_any = function_using(image, b"profile_upsell.profile_popout")?;
      let connections = functions_referencing(image, b"prof-connections-section");
-@@ -1149,6 +1217,10 @@ fn profile_sections_div(g: &Gpui, user_id: u64, side_bar: bool, placement: Place
+@@ -1149,6 +1218,10 @@ fn profile_sections_div(g: &Gpui, user_id: u64, side_bar: bool, placement: Place
      Some(column)
  }
  
@@ -3066,7 +3045,16 @@ index 0d29d7b..ea6c2bf 100644
  #[cfg(target_arch = "x86_64")]
  extern "C" fn eq_profile_div_post(out: *mut u8, user_id: u64) {
      if crate::plugin_api::extensions::is_snowflake(user_id) {
-@@ -1182,14 +1254,13 @@ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
+@@ -1176,20 +1249,22 @@ extern "C" fn eq_profile_div_post(out: *mut u8, user_id: u64) {
+ }
+ 
+ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
++    if IN_ACCOUNT_POPOUT.load(Ordering::Relaxed) {
++        return;
++    }
+     let side_bar = SCOPE_SIDE_BAR.load(Ordering::Relaxed);
+     let activity = ACTIVITY_SHOWN.swap(false, Ordering::Relaxed);
+     #[cfg(all(windows, target_arch = "x86_64"))]
      let collections_shown = COLLECTIONS_SHOWN.swap(false, Ordering::Relaxed);
      #[cfg(not(all(windows, target_arch = "x86_64")))]
      let collections_shown = false;
@@ -3088,7 +3076,7 @@ index 0d29d7b..ea6c2bf 100644
      let mut registry = REGISTRY.lock().unwrap_or_else(|error| error.into_inner());
      if let Some(profile) = registry.profiles.get_mut(&(user_id, View::Card(side_bar)))
          && profile.has_activity != activity
-@@ -1201,6 +1272,11 @@ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
+@@ -1201,6 +1276,11 @@ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
  }
  
  extern "C" fn eq_member_since_post(out: *mut [u64; 4]) {
@@ -3100,7 +3088,7 @@ index 0d29d7b..ea6c2bf 100644
      let user_id = SCOPE_USER.load(Ordering::Relaxed);
      if user_id == 0 {
          return;
-@@ -1824,7 +1900,9 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
+@@ -1824,7 +1904,9 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
      SCOPE_USER.store(user, Ordering::Relaxed);
      // SAFETY: `cx` is the card's `&mut Context`, which starts with its `&mut App`.
      SCOPE_APP.store(unsafe { (cx as *const usize).read() }, Ordering::Relaxed);
@@ -3110,7 +3098,7 @@ index 0d29d7b..ea6c2bf 100644
      SCOPE_USER.store(0, Ordering::Relaxed);
      eq_profile_popout_post(out.cast(), user);
      #[cfg(windows)]
-@@ -1833,6 +1911,46 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
+@@ -1833,6 +1915,68 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
      result
  }
  
@@ -3139,25 +3127,47 @@ index 0d29d7b..ea6c2bf 100644
 +extern "C-unwind" fn account_popout_detour(out: *mut u8, a: usize, b: usize, c: usize) -> *mut u8 {
 +    // SAFETY: set before the entry is patched.
 +    let original: AccountBody = unsafe { core::mem::transmute(ACCOUNT_TRAMP.load(Ordering::Acquire)) };
++    IN_ACCOUNT_POPOUT.store(true, Ordering::Relaxed);
 +    let result = original(out, a, b, c);
++    IN_ACCOUNT_POPOUT.store(false, Ordering::Relaxed);
 +    if out.is_null() || c < 0x10000 || !gpui::is_ready() {
 +        return result;
 +    }
 +    // SAFETY: `c` is the account popout's `&mut Context`, which starts with its `&mut App`.
 +    let app = unsafe { (c as *const usize).read() };
-+    if app >= 0x10000
-+        && let Some(user) = Gpui::current_user(app as *mut core::ffi::c_void)
-+        && crate::plugin_api::extensions::is_snowflake(user)
-+    {
-+        append_sections(out.cast(), user, false, Placement::All, app);
++    let Some(user) = (app >= 0x10000)
++        .then(|| Gpui::current_user(app as *mut core::ffi::c_void))
++        .flatten()
++        .filter(|user| crate::plugin_api::extensions::is_snowflake(*user))
++    else {
++        return result;
++    };
++    // SAFETY: `out` holds the initialized 32-byte `AnyElement` returned by the account popout body.
++    let orig = unsafe { *out.cast::<[u64; 4]>() };
++    if orig[0] == 0 {
++        return result;
 +    }
++    let g = Gpui;
++    let section = gpui::render_with_app(app as *mut core::ffi::c_void, || {
++        profile_sections_div(&g, user, false, Placement::All)
++    });
++    let Some(section) = section else {
++        return result;
++    };
++    let outer = g.style(g.flex_col(g.flex(g.div())), |style| {
++        style.width(1.0);
++        style.px::<2>(style.layout.gap, 8.0);
++    });
++    // Prepend the section so the account popout shows it above its own content.
++    let outer = g.push_any(g.child(outer, section), orig);
++    g.into_any(outer, out);
 +    result
 +}
 +
  #[cfg(target_arch = "x86_64")]
  type Dates = extern "C-unwind" fn(*mut u8, usize, usize, usize, usize, usize) -> *mut u8;
  
-@@ -1853,6 +1971,45 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
+@@ -1853,6 +1997,45 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
      result
  }
  
@@ -3203,7 +3213,7 @@ index 0d29d7b..ea6c2bf 100644
  #[cfg(all(target_arch = "x86_64", windows))]
  extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize, cx: usize) -> *mut u8 {
      // SAFETY: set before the entry is patched.
-@@ -1862,9 +2019,6 @@ extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize,
+@@ -1862,9 +2045,6 @@ extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize,
      result
  }
  
@@ -3213,7 +3223,7 @@ index 0d29d7b..ea6c2bf 100644
  #[cfg(all(target_arch = "x86_64", not(windows)))]
  #[allow(clippy::too_many_arguments)]
  extern "C-unwind" fn about_detour(
-@@ -1912,6 +2066,15 @@ pub fn install(image: &Image) -> String {
+@@ -1912,6 +2092,15 @@ pub fn install(image: &Image) -> String {
      );
      let member_since = locate_member_since(image, bodies.popout_any);
      if let Ok(found) = member_since {
@@ -3229,7 +3239,7 @@ index 0d29d7b..ea6c2bf 100644
          #[cfg(any(windows, target_os = "linux"))]
          MODAL_DATES.store(found.modal_app, Ordering::Release);
          targets.push((
-@@ -1920,8 +2083,46 @@ pub fn install(image: &Image) -> String {
+@@ -1920,8 +2109,46 @@ pub fn install(image: &Image) -> String {
              &MEMBER_SINCE_TRAMP,
          ));
      }
@@ -3276,7 +3286,7 @@ index 0d29d7b..ea6c2bf 100644
              #[cfg(windows)]
              if let Err(err) = role_section_calls(image, bodies.popout_any).and_then(|(sites, target)| {
                  for site in sites {
-@@ -1981,7 +2182,7 @@ pub fn install(image: &Image) -> String {
+@@ -1981,7 +2208,7 @@ pub fn install(image: &Image) -> String {
                  crate::log(&format!("profile_sections: {err}"));
              }
              format!(
@@ -3285,7 +3295,7 @@ index 0d29d7b..ea6c2bf 100644
                  bodies.popout_any - image.base,
                  bodies
                      .about_div
-@@ -1990,11 +2191,14 @@ pub fn install(image: &Image) -> String {
+@@ -1990,11 +2217,14 @@ pub fn install(image: &Image) -> String {
                      |err| format!("no member since: {err}"),
                      |found| format!("member since at {:#x}", found.dates - image.base)
                  ),
@@ -3302,7 +3312,7 @@ index 0d29d7b..ea6c2bf 100644
          }
      }
 diff --git a/crates/equicord-loader/src/plugins/natives.rs b/crates/equicord-loader/src/plugins/natives.rs
-index 2506866..7913d14 100644
+index c6df36b..8323f69 100644
 --- a/crates/equicord-loader/src/plugins/natives.rs
 +++ b/crates/equicord-loader/src/plugins/natives.rs
 @@ -290,6 +290,67 @@ fn read_clipboard(_args: &Value) -> Result<Value, String> {
@@ -3373,7 +3383,7 @@ index 2506866..7913d14 100644
  pub(crate) fn list_plugin_settings(_args: &Value) -> Result<Value, String> {
      let catalog = crate::plugins::all()
          .into_iter()
-@@ -720,6 +781,8 @@ try {
+@@ -719,6 +780,8 @@ try {
      register("showItemInFolder", show_item_in_folder);
      register("copyToClipboard", copy_to_clipboard);
      register("readClipboard", read_clipboard);
