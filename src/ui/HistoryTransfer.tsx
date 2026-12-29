@@ -82,15 +82,18 @@ function StorageOverview() {
 /** Settings block for moving the whole history out of and into the client. */
 export function HistoryTransfer() {
     const [busy, setBusy] = useState<Busy>(null);
+    const [busyLabel, setBusyLabel] = useState("");
     const fileInput = useRef<HTMLInputElement | null>(null);
 
     const onExport = async (): Promise<void> => {
         if (busy) return;
         setBusy("export");
+        setBusyLabel("Exporting…");
         try {
-            await exportHistoryFile();
+            await exportHistoryFile((done, total) => setBusyLabel(`Exporting… ${done}/${total}`));
         } finally {
             setBusy(null);
+            setBusyLabel("");
         }
     };
 
@@ -100,10 +103,12 @@ export function HistoryTransfer() {
         e.currentTarget.value = "";
         if (!file || busy) return;
         setBusy("import");
+        setBusyLabel("Importing…");
         try {
-            await importHistoryFile(file);
+            await importHistoryFile(file, (done, total) => setBusyLabel(`Importing… ${done}/${total}`));
         } finally {
             setBusy(null);
+            setBusyLabel("");
         }
     };
 
@@ -115,7 +120,7 @@ export function HistoryTransfer() {
                 disabled={busy !== null}
                 onClick={() => void onExport()}
             >
-                {busy === "export" ? "Exporting…" : "Export all history (JSON)"}
+                {busy === "export" ? (busyLabel || "Exporting…") : "Export all history (JSON)"}
             </button>
             <button
                 type="button"
@@ -123,7 +128,7 @@ export function HistoryTransfer() {
                 disabled={busy !== null}
                 onClick={() => fileInput.current?.click()}
             >
-                Import (JSON)
+                {busy === "import" ? (busyLabel || "Importing…") : "Import (JSON)"}
             </button>
             <input
                 ref={fileInput}

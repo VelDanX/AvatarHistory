@@ -55,6 +55,12 @@ const CONCURRENT = 3;
  * candidate also carries its own timeout, so a hanging CDN cannot wedge the
  * caller even un-cancelled.
  */
+/** Records that already failed a CDN probe recently; avoids re-probing dead
+ *  avatars on every profile/lightbox mount. Short TTL so a CDN recovery is
+ *  picked up quickly. */
+const PROBE_FAILURE_TTL_MS = 60_000;
+const failedProbeCache = new Map<string, number>();
+
 export function probeCandidates(urls: string[]): { result: Promise<string | null>; cancel(): void } {
     let abort: (winner: string | null) => void = () => { };
     const result = new Promise<string | null>(resolve => {
@@ -266,10 +272,26 @@ export function useAvatarImage(
 
         const runProbe = () => {
             if (cancelled || probing || cdn !== undefined || loadedRef.current) return;
+            const probeKey = `${userId}:${rec.hash.toLowerCase()}:${rec.avatarId ?? ""}:${sizes.join(",")}`;
+            const failedAt = failedProbeCache.get(probeKey);
+            if (failedAt != null && Date.now() - failedAt < PROBE_FAILURE_TTL_MS) {
+                cdn = null;
+                settle();
+                return;
+            }
             probing = true;
             const probe = probeCandidates(fallbacks);
             cancelProbe = probe.cancel;
             void probe.result.then(url => {
+                if (url) {
+                    failedProbeCache.delete(probeKey);
+                } else if (!cancelled) {
+                    failedProbeCache.set(probeKey, Date.now());
+                    if (failedProbeCache.size > 500) {
+                        const oldest = failedProbeCache.keys().next().value;
+                        if (oldest != null) failedProbeCache.delete(oldest);
+                    }
+                }
                 cdn = url;
                 settle();
             });

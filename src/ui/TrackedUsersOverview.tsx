@@ -24,6 +24,17 @@ export function TrackedUsersOverview() {
 
     useEffect(() => {
         const unsubTracked = subscribeTracked(force);
+        // USER_UPDATE / GUILD_MEMBER_UPDATE / presence traffic is bursty while
+        // the settings tab is open; coalesce the redraws instead of rebuilding
+        // and re-sorting the whole tracked list on every event.
+        let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+        const scheduleRefresh = (): void => {
+            if (refreshTimer != null) return;
+            refreshTimer = setTimeout(() => {
+                refreshTimer = null;
+                force();
+            }, 300);
+        };
         const unsubFlux = ([
             "RELATIONSHIP_ADD",
             "RELATIONSHIP_REMOVE",
@@ -32,12 +43,13 @@ export function TrackedUsersOverview() {
             "CURRENT_USER_UPDATE",
             "GUILD_MEMBER_UPDATE",
         ] as const).map(ev => {
-            const cb = () => force();
+            const cb = () => scheduleRefresh();
             FluxDispatcher.subscribe(ev, cb);
             return () => FluxDispatcher.unsubscribe(ev, cb);
         });
         return () => {
             unsubTracked();
+            if (refreshTimer != null) clearTimeout(refreshTimer);
             for (const unsub of unsubFlux) unsub();
         };
     }, []);

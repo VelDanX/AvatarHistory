@@ -106,6 +106,7 @@ export async function syncRecentNow(): Promise<number> {
         showToast({ text: "Avatar tracking is disabled", variant: "default" });
         return 0;
     }
+    showToast({ text: "Syncing recent avatars…", variant: "default" });
     sweepResourceTiming();
     const added = await pullRecentFromServer();
     const removed = userId ? await purgeInvalidRecords(userId, undefined, rec => clearSeenAvatars(userId, rec.hash)) : 0;

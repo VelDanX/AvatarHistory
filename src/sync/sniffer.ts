@@ -22,8 +22,9 @@ const log = new Logger("AvatarHistory");
 const CDN_AVATAR_RE = /\/avatars\/(\d+)\/(?:archived\/(\d+)\/)?(a_)?([0-9a-f]{32})\.(?:png|gif|webp|jpe?g)/i;
 const BG_URL_RE = /url\(\s*['"]?([^'")]+)['"]?\s*\)/g;
 /** The plugin's own UI. Images inside it must never be treated as passive
- *  observations of a user's live avatar. */
-const OWN_UI_SELECTOR = ".vc-avh-profile-section, .vc-avh-lightbox-backdrop, .vc-avh-tracked-overview, [data-avh-internal]";
+ *  observations of a user's live avatar. The gallery shows old records, so
+ *  without this its thumbnails would be re-recorded as if currently worn. */
+const OWN_UI_SELECTOR = ".vc-avh-profile-section, .vc-avh-lightbox-backdrop, .vc-avh-gallery-backdrop, .vc-avh-tab, .vc-avh-tracked-overview, [data-avh-internal]";
 
 let observer: MutationObserver | null = null;
 let sweepTimer: number | null = null;
@@ -250,7 +251,12 @@ function installObserver(): boolean {
             for (const node of mut.addedNodes) scheduleHandle(node);
         }
     });
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "srcset", "style"] });
+    // Inline `style` mutations fire constantly across Discord's UI (dragging,
+    // virtual lists, animations) and are not a useful avatar signal by
+    // themselves; background-image avatars are still caught on childList
+    // mutations (handleNode scans `[style*='url(']`) and by the periodic DOM
+    // sweep. Removing style from the attribute filter cuts observer overhead.
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "srcset"] });
     return true;
 }
 

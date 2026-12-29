@@ -19,7 +19,8 @@ const MIME_EXTENSIONS: Record<string, string> = {
     "image/svg+xml": "svg",
 };
 
-const PASTE_TIMEOUT_MS = 1500;
+const PASTE_TIMEOUT_MS = 500;
+const CLIPBOARD_API_TIMEOUT_MS = 1000;
 
 function isImageFile(file: File | null | undefined): file is File {
     if (!file || !file.size) return false;
@@ -48,7 +49,14 @@ function imageFromDataTransfer(data: DataTransfer | null): File | null {
 
 async function readViaClipboardApi(): Promise<File | null> {
     if (typeof navigator === "undefined" || !navigator.clipboard?.read) return null;
-    const items = await navigator.clipboard.read();
+    // A permission prompt that is never answered must not leave the crop flow
+    // hanging forever; fall through to the paste-event path after the timeout.
+    const items = await Promise.race([
+        navigator.clipboard.read(),
+        new Promise<never>((_, reject) => {
+            setTimeout(() => reject(new Error("Clipboard read timed out")), CLIPBOARD_API_TIMEOUT_MS);
+        })
+    ]);
     for (const item of items) {
         const type = item.types.includes("image/png")
             ? "image/png"
@@ -71,7 +79,6 @@ function readViaPasteEvent(): Promise<File | null> {
             return;
         }
         let settled = false;
-        let triggerTimer: ReturnType<typeof setTimeout> | undefined;
         const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         const host = document.createElement("div");
         host.contentEditable = "true";
@@ -91,8 +98,12 @@ function readViaPasteEvent(): Promise<File | null> {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
-            if (triggerTimer !== undefined) clearTimeout(triggerTimer);
-            host.removeEventListener("paste", onPaste, true);
+            clearTimeout(triggerTimer);
+            // Capture on window, not on the hidden host itself: the context
+            // menu can restore focus to its trigger after the paste command has
+            // been asked for. If the event lands on that element, the host-only
+            // listener missed it and the whole read waited out the timeout.
+            window.removeEventListener("paste", onPaste, true);
             host.remove();
             if (previousFocus?.isConnected) {
                 try {
@@ -109,14 +120,14 @@ function readViaPasteEvent(): Promise<File | null> {
         };
 
         const timer = setTimeout(() => finish(null), PASTE_TIMEOUT_MS);
-        host.addEventListener("paste", onPaste, true);
+        window.addEventListener("paste", onPaste, true);
         document.body.appendChild(host);
         focusHost();
 
         // The context menu that started this read restores focus to its trigger
         // as it closes, so refocus the hidden target once the click has settled
         // and only then ask Discord to run its native paste command.
-        triggerTimer = setTimeout(() => {
+        const triggerTimer = setTimeout(() => {
             if (settled) return;
             focusHost();
             let triggered = false;

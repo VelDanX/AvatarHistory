@@ -190,9 +190,10 @@ export async function loadStore(waitFor?: Promise<void>): Promise<boolean> {
     // Let it finish before reading, or the read could miss what it just saved.
     if (waitFor) await waitFor;
     if (loadGeneration !== storeLoadGeneration) return storeHydrated;
-    const h = await get<unknown>(HISTORY_KEY);
-    if (loadGeneration !== storeLoadGeneration) return storeHydrated;
-    const t = await get<string[] | undefined>(TRACKED_KEY);
+    const [h, t] = await Promise.all([
+        get<unknown>(HISTORY_KEY),
+        get<string[] | undefined>(TRACKED_KEY)
+    ]);
     if (loadGeneration !== storeLoadGeneration) return storeHydrated;
     const users = migrateStoredHistory(h);
     // The read owns the snapshot. Drop whatever the previous lifecycle left in
@@ -334,8 +335,17 @@ export async function persistTrackedSet(next: Set<string> = trackedUsers): Promi
 }
 
 const listeners = new Set<() => void>();
+let historyRevision = 0;
+
+/** Monotonic revision bumped by every history notification. Components that
+ *  derive expensive lists from the whole store memoize on it instead of
+ *  re-deriving on every unrelated render or blob-cache notification. */
+export function getHistoryRevision(): number {
+    return historyRevision;
+}
 
 export function notifyListeners(): void {
+    historyRevision++;
     for (const listener of listeners) listener();
 }
 
@@ -344,6 +354,13 @@ export function subscribeHistory(listener: () => void): () => void {
     return () => {
         listeners.delete(listener);
     };
+}
+
+export function useHistoryRevision(): number {
+    return React.useSyncExternalStore(
+        subscribeHistory,
+        () => historyRevision
+    );
 }
 
 const trackedListeners = new Set<() => void>();
@@ -429,6 +446,70 @@ export async function removeRecord(userId: string, rec: AvatarRecord): Promise<b
     markHistoryDirty();
     notifyListeners();
     return true;
+}
+
+/**
+ * Bulk deletion for gallery multi-select: one IndexedDB batch and one store
+ * notification instead of N sequential deletes/re-renders.
+ * The captured identities are re-checked against the live entry after the
+ * await, matching `removeRecord`'s stale-target protection.
+ */
+export async function removeRecords(
+    targets: Array<{ userId: string; rec: AvatarRecord; }>
+): Promise<number> {
+    if (!storeHydrated || !targets.length) return 0;
+    const byUser = new Map<string, AvatarRecord[]>();
+    const blobKeys: string[] = [];
+    for (const { userId, rec } of targets) {
+        const entry = history[userId];
+        if (!entry) continue;
+        const live = entry.records.find(r => r === rec || sameHash(r.hash, rec.hash));
+        if (!live) continue;
+        const list = byUser.get(userId) ?? [];
+        if (list.some(r => r === live || sameHash(r.hash, live.hash))) continue;
+        list.push(live);
+        byUser.set(userId, list);
+        blobKeys.push(blobKeyFor(userId, live.hash));
+    }
+    if (!byUser.size) return 0;
+
+    for (const [userId, recs] of byUser) cancelBlobFetches(userId, recs);
+    await delMany(blobKeys);
+
+    let removed = 0;
+    for (const [userId, recs] of byUser) {
+        const currentEntry = history[userId];
+        if (!currentEntry) continue;
+        const captured = new Set(recs.map(recordIdentity));
+        const capturedHashes = new Set(recs.map(r => r.hash.toLowerCase()));
+        const kept: AvatarRecord[] = [];
+        for (const rec of currentEntry.records) {
+            if (captured.has(recordIdentity(rec))) {
+                revokeBlobObjectUrl(userId, rec);
+                removed++;
+            } else {
+                kept.push(rec);
+            }
+        }
+        if (!kept.length) delete history[userId];
+        else if (kept.length !== currentEntry.records.length) {
+            history[userId] = { records: kept, lastSeenAt: currentEntry.lastSeenAt };
+        }
+        // A fresh sighting of a deleted hash may have been recorded while the
+        // batch delete was awaiting IndexedDB. Its blob key was still in the
+        // deletion batch, so the surviving record now claims a copy that is
+        // gone; clear the flag and let it re-download.
+        for (const rec of kept) {
+            if (!rec.hasBlob || !capturedHashes.has(rec.hash.toLowerCase())) continue;
+            updateRecord(userId, rec, { hasBlob: false });
+            void fetchAvatarBlob(userId, rec);
+        }
+    }
+    if (removed) {
+        markHistoryDirty();
+        notifyListeners();
+    }
+    return removed;
 }
 
 /** Identity of one observation: metadata patches keep the timestamp, while a

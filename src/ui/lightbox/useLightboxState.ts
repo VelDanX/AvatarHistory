@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { useCallback, useEffect, useReducer, useRef, useState } from "@webpack/common";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "@webpack/common";
 
 import { AvatarRecord, history, subscribeHistory, useHistory } from "../../store";
 
@@ -34,13 +34,21 @@ export function useLightboxState(
     initialKey: string | null,
     onClose: () => void
 ) {
-    const [, force] = useReducer((x: number) => x + 1, 0);
+    const [galleryRevision, force] = useReducer((x: number) => x + 1, 0);
     useEffect(() => source.kind === "gallery" ? subscribeHistory(force) : undefined, [source.kind]);
 
     const userRecords = useHistory(source.kind === "user" ? source.userId : "");
-    const items: LightboxItem[] = source.kind === "gallery"
-        ? galleryLightboxItems()
-        : userRecords.map(rec => ({ userId: source.userId, rec }));
+    const sourceUserId = source.kind === "user" ? source.userId : "";
+    // The stable memo keeps the gallery item array (and its 200+ entries) from
+    // being rebuilt on every render of the viewer — zoom, crop drag or the
+    // selection changing re-render the lightbox itself. `galleryRevision`
+    // changes only when the store's history notifies.
+    const items: LightboxItem[] = useMemo(
+        () => source.kind === "gallery"
+            ? galleryLightboxItems()
+            : userRecords.map(rec => ({ userId: sourceUserId, rec })),
+        [source.kind, sourceUserId, userRecords, galleryRevision]
+    );
 
     // Selection follows the avatar, not its numeric slot: a new record arriving
     // while the lightbox is open must not silently swap the picture under the

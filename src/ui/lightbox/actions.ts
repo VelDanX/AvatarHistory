@@ -9,25 +9,27 @@ import { Logger } from "@utils/Logger";
 import { saveFile } from "@utils/web";
 import { User } from "@vencord/discord-types";
 import { FluxDispatcher, moment, RestAPI, showToast, UserStore } from "@webpack/common";
+import { zipSync } from "fflate";
 
-import { BLOB_FETCH_SIZES, IMPORT_MAX_FILE_BYTES } from "../../config";
+import { buildAvatarUrlFallbacks } from "../../cdnUrl";
+import { BLOB_FETCH_SIZES, BLOB_FETCH_TIMEOUT_MS, IMPORT_MAX_FILE_BYTES } from "../../config";
+import { settings } from "../../settings";
 import {
-    AvatarRecord,
     AvatarCropRect,
+    AvatarRecord,
     avatarToDataUrl,
-    pickedImageToDataUrl,
     buildAvatarRecord,
     buildAvatarUrl,
     exportHistory,
     fetchAvatarBlob,
     getHistory,
     parseImport,
+    pickedImageToDataUrl,
     recordAvatarSeen
 } from "../../store";
-import { recordCdnSize } from "../useAvatarImage";
-import { buildAvatarUrlFallbacks } from "../../cdnUrl";
-import { settings } from "../../settings";
+import { markOwnRequest } from "../../sync/ownRequests";
 import { copyImageToClipboard } from "../imageClipboard";
+import { recordCdnSize } from "../useAvatarImage";
 
 const log = new Logger("AvatarHistory");
 
@@ -60,17 +62,51 @@ async function fetchAvatarBlobAtSize(userId: string, rec: AvatarRecord, size: nu
     for (const format of formats) {
         const urls = buildAvatarUrlFallbacks(userId, rec.hash, format, rec.avatarId, [size]);
         for (const url of urls) {
+            // Own request: the resource sweep must not mistake this download for
+            // an avatar the user is actually wearing right now.
+            markOwnRequest(url);
+            const control = new AbortController();
+            const timer = setTimeout(() => control.abort(), BLOB_FETCH_TIMEOUT_MS);
             try {
-                const res = await fetch(url);
+                const res = await fetch(url, { credentials: "omit", signal: control.signal });
                 if (!res.ok) continue;
+                const type = (res.headers.get("content-type") ?? "").toLowerCase().split(";")[0].trim();
+                // A 200 can still be an error page; never hand that to a save dialog.
+                if (type && !type.startsWith("image/") && type !== "application/octet-stream") continue;
                 const blob = await res.blob();
                 if (blob.size > 0) return blob;
             } catch {
                 // try the next candidate
+            } finally {
+                clearTimeout(timer);
             }
         }
     }
     return null;
+}
+
+function formatForBlob(blob: Blob | null, rec: AvatarRecord): "gif" | "webp" | "png" {
+    const mime = (blob?.type ?? "").toLowerCase().split(";")[0].trim();
+    return mime === "image/gif"
+        ? "gif"
+        : mime === "image/webp"
+            ? "webp"
+            : mime === "image/png" ? "png" : rec.format;
+}
+
+/** The record's image at the configured download resolution: the stored copy
+ *  when it already covers the requested bucket (no network), otherwise the
+ *  matching Discord CDN size. Null when the setting is "All" or no candidate
+ *  exists. */
+async function fetchAtRequestedResolution(userId: string, rec: AvatarRecord): Promise<Blob | null> {
+    const target = downloadSizeFor(rec);
+    if (target === null) return null;
+    const native = Math.max(rec.width || 0, rec.height || 0);
+    if (rec.hasBlob && native > 0 && target >= native) {
+        const local = await fetchAvatarBlob(userId, rec, true);
+        if (local) return local;
+    }
+    return fetchAvatarBlobAtSize(userId, rec, target);
 }
 
 export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<void> {
@@ -82,18 +118,18 @@ export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise
             // Discord resizes every format itself, so a GIF stays animated and
             // the format never changes. No local canvas resampling: that would
             // flatten animation and relabel still formats.
-            const sized = await fetchAvatarBlobAtSize(userId, rec, target);
+            const sized = await fetchAtRequestedResolution(userId, rec);
             if (sized) {
-                const ext = sized.type === "image/gif" ? "gif" : sized.type === "image/webp" ? "webp" : "png";
+                const ext = formatForBlob(sized, rec);
                 saveBlobFile(new File([sized], `${filename}.${ext}`, { type: sized.type || `image/${ext}` }));
                 showToast({ text: "Avatar downloaded", variant: "success" });
                 return;
             }
             // A replaced avatar only keeps some CDN variants. Fall back to the
             // stored copy at its own size instead of failing.
-            showToast({ text: "Requested size unavailable, saving the original", variant: "warning" });
+            showToast({ text: "Requested size unavailable, saving the original", variant: "default" });
         }
-        const blob = await fetchAvatarBlob(userId, rec);
+        const blob = await fetchAvatarBlob(userId, rec, true);
         const mime = (blob?.type ?? "").toLowerCase().split(";")[0].trim();
         const format = mime === "image/gif"
             ? "gif"
@@ -120,9 +156,57 @@ export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise
     }
 }
 
+/** Bulk download as a single archive: one save dialog instead of N dialogs
+ *  triggered one after another by selected avatars. */
+export async function downloadAvatarsArchive(
+    targets: Array<{ userId: string; rec: AvatarRecord; }>
+): Promise<void> {
+    try {
+        const files: Record<string, Uint8Array> = {};
+        const names = new Set<string>();
+        let saved = 0;
+        let failed = 0;
+        for (const { userId, rec } of targets) {
+            const blob = await fetchAtRequestedResolution(userId, rec) ?? await fetchAvatarBlob(userId, rec, true);
+            if (!blob) {
+                failed++;
+                continue;
+            }
+            const username = UserStore.getUser(userId)?.username ?? userId;
+            const format = formatForBlob(blob, rec);
+            const base = `avatar-${username}-${moment(rec.timestamp).format("YYYY-MM-DD")}-${rec.hash}`;
+            let name = `${base}.${format}`;
+            let i = 2;
+            while (names.has(name)) name = `${base} (${i++}).${format}`;
+            names.add(name);
+            files[name] = new Uint8Array(await blob.arrayBuffer());
+            saved++;
+        }
+        if (!saved) {
+            showToast({ text: "No avatars could be downloaded", variant: "critical" });
+            return;
+        }
+        const archive = zipSync(files, { level: 0 });
+        saveBlobFile(new File(
+            [archive as unknown as BlobPart],
+            `avatar-history-${new Date().toISOString().slice(0, 10)}.zip`,
+            { type: "application/zip" }
+        ));
+        showToast({
+            text: failed
+                ? `Downloaded ${saved} avatar${saved === 1 ? "" : "s"} (${failed} failed)`
+                : `Downloaded ${saved} avatar${saved === 1 ? "" : "s"}`,
+            variant: failed ? "default" : "success"
+        });
+    } catch (e) {
+        log.warn("Failed to download avatars archive", e);
+        showToast({ text: "Failed to download selected avatars", variant: "critical" });
+    }
+}
+
 export async function copyAvatarImage(userId: string, rec: AvatarRecord, sourceUrl?: string): Promise<void> {
     try {
-        const blob = await fetchAvatarBlob(userId, rec);
+        const blob = await fetchAvatarBlob(userId, rec, true);
         if (!blob) {
             showToast({ text: "Could not load the avatar image", variant: "critical" });
             return;
@@ -149,7 +233,7 @@ export async function rememberCurrentAvatar(userId: string): Promise<boolean> {
 /** Sets the given historical avatar on the current user's profile. Shows its own toasts. */
 export async function applyAvatar(userId: string, rec: AvatarRecord, crop?: AvatarCropRect): Promise<boolean> {
     try {
-        const dataUrl = await avatarToDataUrl(userId, rec, crop);
+        const dataUrl = await avatarToDataUrl(userId, rec, crop, true);
         if (!dataUrl) {
             showToast({ text: "Could not load the avatar image", variant: "critical" });
             return false;
@@ -197,9 +281,9 @@ export async function applyPickedAvatar(file: File, crop?: AvatarCropRect): Prom
 }
 
 /** Exports all history to a JSON file download. Shows its own toast on failure. */
-export async function exportHistoryFile(): Promise<void> {
+export async function exportHistoryFile(onProgress?: (done: number, total: number) => void): Promise<void> {
     try {
-        const blob = await exportHistory();
+        const blob = await exportHistory(onProgress);
         saveFile(new File([blob], `avatar-history-${new Date().toISOString().slice(0, 10)}.json`, { type: "application/json" }));
     } catch {
         showToast({ text: "Failed to export avatar history", variant: "critical" });
@@ -207,13 +291,13 @@ export async function exportHistoryFile(): Promise<void> {
 }
 
 /** Imports an avatar-history JSON file. Shows its own toasts. */
-export async function importHistoryFile(file: File): Promise<void> {
+export async function importHistoryFile(file: File, onProgress?: (done: number, total: number) => void): Promise<void> {
     if (file.size > IMPORT_MAX_FILE_BYTES) {
         showToast({ text: "Avatar history file is too large", variant: "critical" });
         return;
     }
     try {
-        const imported = await parseImport(await file.text());
+        const imported = await parseImport(await file.text(), onProgress);
         showToast({
             text: imported ? `Imported ${imported} record${imported === 1 ? "" : "s"}` : "No new records in file",
             variant: imported ? "success" : "default"

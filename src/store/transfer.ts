@@ -19,10 +19,16 @@ const log = new Logger("AvatarHistory");
  *  read it, and carries no local bookkeeping. */
 export const EXPORT_VERSION = 1;
 
-export async function exportHistory(): Promise<Blob> {
+export async function exportHistory(onProgress?: (done: number, total: number) => void): Promise<Blob> {
     if (!isStoreHydrated()) throw new Error("Avatar history store is not loaded");
     const users: Record<string, AvatarRecord[]> = {};
     for (const [userId, entry] of Object.entries(history)) users[userId] = entry.records;
+
+    const entries: Array<{ userId: string; rec: AvatarRecord; }> = [];
+    for (const [userId, recs] of Object.entries(users)) {
+        for (const rec of recs) if (rec.hasBlob) entries.push({ userId, rec });
+    }
+    const total = entries.length;
 
     // Built as Blob parts instead of one JSON string: a history with many local
     // copies would otherwise duplicate the whole base64 payload in memory just
@@ -35,16 +41,15 @@ export async function exportHistory(): Promise<Blob> {
         ",\"blobs\":{"
     ];
     let first = true;
-    for (const [userId, recs] of Object.entries(users)) {
-        for (const rec of recs) {
-            if (!rec.hasBlob) continue;
-            const blob = await get<Blob>(blobKeyFor(userId, rec.hash));
-            if (!blob) continue;
-            const dataUrl = await blobToDataUrl(blob);
-            const key = `${userId}:${rec.hash}`;
-            parts.push(`${first ? "" : ","}${JSON.stringify(key)}:${JSON.stringify(dataUrl)}`);
-            first = false;
-        }
+    for (let i = 0; i < entries.length; i++) {
+        if (i % 8 === 0 || i === total - 1) onProgress?.(i + 1, total);
+        const { userId, rec } = entries[i];
+        const blob = await get<Blob>(blobKeyFor(userId, rec.hash));
+        if (!blob) continue;
+        const dataUrl = await blobToDataUrl(blob);
+        const key = `${userId}:${rec.hash}`;
+        parts.push(`${first ? "" : ","}${JSON.stringify(key)}:${JSON.stringify(dataUrl)}`);
+        first = false;
     }
     parts.push("}}");
     return new Blob(parts, { type: "application/json" });
@@ -96,7 +101,7 @@ function sanitizeRecord(v: unknown, now: number): AvatarRecord | null {
     };
 }
 
-export async function parseImport(data: string): Promise<number> {
+export async function parseImport(data: string, onProgress?: (done: number, total: number) => void): Promise<number> {
     if (!isStoreHydrated()) throw new Error("Avatar history store is not loaded");
     if (data.length > IMPORT_MAX_FILE_BYTES) throw new Error("Avatar history file is too large");
     const parsed = JSON.parse(data) as {
@@ -139,6 +144,14 @@ export async function parseImport(data: string): Promise<number> {
     let changed = false;
     const snapshots = new Map<string, UserHistory | undefined>();
     const importedBlobKeys: string[] = [];
+    const totalBlobs = blobData.size;
+    let processedBlobs = 0;
+    const reportProgress = (): void => {
+        processedBlobs++;
+        if (processedBlobs % 8 === 0 || processedBlobs === totalBlobs) {
+            onProgress?.(processedBlobs, totalBlobs);
+        }
+    };
 
     const importBlob = async (userId: string, rec: AvatarRecord, allowExisting: boolean): Promise<void> => {
         const rawDataUrl = blobData.get(`${userId}:${rec.hash.toLowerCase()}`);
@@ -164,6 +177,8 @@ export async function parseImport(data: string): Promise<number> {
             }
         } catch (e) {
             log.debug("parseImport blob decode failed", userId, rec.hash, e);
+        } finally {
+            reportProgress();
         }
     };
 
@@ -206,6 +221,7 @@ export async function parseImport(data: string): Promise<number> {
         if (!changed) return 0;
         notifyListeners();
         await persistHistory();
+        onProgress?.(totalBlobs, totalBlobs);
         return imported;
     } catch (e) {
         // All-or-nothing: restore the pre-import in-memory state and remove

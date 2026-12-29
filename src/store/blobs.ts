@@ -25,7 +25,7 @@ import {
 } from "../config";
 import { markOwnRequest } from "../sync/ownRequests";
 // Intentional cycle with ./history: runtime-only use of hoisted declarations, safe under ESM.
-import { history, isStoreHydrated, updateRecord } from "./history";
+import { getHistoryRevision, history, isStoreHydrated, updateRecord } from "./history";
 import { AvatarRecord, blobKeyFor } from "./types";
 
 const log = new Logger("AvatarHistory");
@@ -86,50 +86,76 @@ function objectUrlCacheLimit(): number {
 
 /** Bytes currently accounted for by cached copies. Metadata `size` is written
  *  whenever a blob is stored or read back, so this stays cheap and avoids
- *  reading every multi-MB blob just to show or enforce the budget. */
+ *  reading every multi-MB blob just to show or enforce the budget. Memoized on
+ *  the history revision: the cache write path calls this per stored blob, and
+ *  recomputing the whole history on every write was O(n²) for a cold cache. */
+let cachedBytesRevision = -1;
+let cachedBytesValue = 0;
 export function cachedBlobBytes(): number {
+    const revision = getHistoryRevision();
+    if (revision === cachedBytesRevision) return cachedBytesValue;
     let total = 0;
     for (const entry of Object.values(history)) {
         for (const rec of entry.records) {
             if (rec.hasBlob && rec.size > 0) total += rec.size;
         }
     }
+    cachedBytesRevision = revision;
+    cachedBytesValue = total;
     return total;
 }
 
+let cachedCountRevision = -1;
+let cachedCountValue = 0;
 export function cachedBlobCount(): number {
+    const revision = getHistoryRevision();
+    if (revision === cachedCountRevision) return cachedCountValue;
     let total = 0;
     for (const entry of Object.values(history)) {
         for (const rec of entry.records) if (rec.hasBlob) total++;
     }
+    cachedCountRevision = revision;
+    cachedCountValue = total;
     return total;
 }
 
 // A tiny FIFO semaphore: rail/profile opens can request dozens of copies at
 // once, but the network should only serve the configured number concurrently.
+// Interactive actions (right-click download, copy image, set avatar) jump to
+// the front so they do not queue behind background repairs/probes.
 let activeDownloads = 0;
-const downloadWaiters: Array<() => void> = [];
+const downloadWaiters: Array<{ resolve: () => void; priority: boolean; }> = [];
 
-async function acquireDownloadSlot(): Promise<void> {
+async function acquireDownloadSlot(priority = false): Promise<void> {
     if (activeDownloads < downloadConcurrency()) {
         activeDownloads++;
         return;
     }
-    await new Promise<void>(resolve => downloadWaiters.push(resolve));
+    await new Promise<void>(resolve => {
+        if (priority) {
+            const firstNormal = downloadWaiters.findIndex(w => !w.priority);
+            const waiter = { resolve, priority: true };
+            if (firstNormal === -1) downloadWaiters.push(waiter);
+            else downloadWaiters.splice(firstNormal, 0, waiter);
+        } else {
+            downloadWaiters.push({ resolve, priority: false });
+        }
+    });
 }
 
 function releaseDownloadSlot(): void {
     activeDownloads--;
     while (downloadWaiters.length && activeDownloads < downloadConcurrency()) {
         activeDownloads++;
-        downloadWaiters.shift()!();
+        const next = downloadWaiters.shift()!;
+        next.resolve();
     }
 }
 
 /** One bounded CDN request. The concurrency slot covers the body transfer too,
  *  not just the headers, and a timeout releases it even if the CDN hangs. */
-async function fetchBlobCandidate(url: string): Promise<Blob | null> {
-    await acquireDownloadSlot();
+async function fetchBlobCandidate(url: string, priority = false): Promise<Blob | null> {
+    await acquireDownloadSlot(priority);
     const control = new AbortController();
     const timer = setTimeout(() => control.abort(), BLOB_FETCH_TIMEOUT_MS);
     try {
@@ -167,6 +193,7 @@ export function cacheBlobWithinBudget(
             return false;
         }
         await set(key, blob);
+        failedBlobFetches.delete(key);
         // A deletion may have started while the write was in flight; its
         // tombstone was already set, so remove the copy we just resurrected.
         if (revokedBlobFetches.has(key)) {
@@ -190,6 +217,7 @@ export function cancelBlobFetches(userId: string, recs: AvatarRecord[]): void {
     for (const rec of recs) {
         const key = blobKeyFor(userId, rec.hash);
         if (pendingBlobs.has(key)) revokedBlobFetches.add(key);
+        failedBlobFetches.delete(key);
     }
 }
 
@@ -234,7 +262,22 @@ export async function readAvatarBlobBytes(userId: string, rec: AvatarRecord): Pr
     }
 }
 
-export async function fetchAvatarBlob(userId: string, rec: AvatarRecord): Promise<Blob | null> {
+/** A missing/dead avatar is retried on every profile/lightbox mount unless its
+ *  failure is remembered for a while; each retry walks up to 18 CDN URLs. */
+const BLOB_FAILURE_TTL_MS = 2 * 60_000;
+const BLOB_FAILURE_LIMIT = 500;
+const failedBlobFetches = new Map<string, number>();
+
+function noteBlobFailure(key: string): void {
+    failedBlobFetches.set(key, Date.now());
+    while (failedBlobFetches.size > BLOB_FAILURE_LIMIT) {
+        const oldest = failedBlobFetches.keys().next().value;
+        if (oldest == null) break;
+        failedBlobFetches.delete(oldest);
+    }
+}
+
+export async function fetchAvatarBlob(userId: string, rec: AvatarRecord, priority = false): Promise<Blob | null> {
     if (!isStoreHydrated()) return null;
     const key = blobKeyFor(userId, rec.hash);
     // The in-flight copy belongs to a record that was just deleted. Wait for
@@ -257,9 +300,15 @@ export async function fetchAvatarBlob(userId: string, rec: AvatarRecord): Promis
                 if (cached) {
                     if (revokedBlobFetches.has(key)) return null;
                     // A blob read back out of the store is a real persisted copy.
+                    failedBlobFetches.delete(key);
                     measureIfNeeded(userId, rec, cached);
                     updateRecord(userId, rec, { hasBlob: true, size: cached.size });
                     return cached;
+                }
+                const failedAt = failedBlobFetches.get(key);
+                if (failedAt != null) {
+                    if (Date.now() - failedAt < BLOB_FAILURE_TTL_MS) return null;
+                    failedBlobFetches.delete(key);
                 }
                 // Best quality first, per path: the archived path is the only one
                 // that exists for hashes that are no longer the user's current
@@ -283,7 +332,7 @@ export async function fetchAvatarBlob(userId: string, rec: AvatarRecord): Promis
                         // would pin its key in `pendingBlobs` for the session, and
                         // dedup would hand that dead promise to every later caller.
                         try {
-                            blob = await fetchBlobCandidate(url);
+                            blob = await fetchBlobCandidate(url, priority);
                             if (blob) {
                                 foundFormat = format;
                                 break;
@@ -295,7 +344,11 @@ export async function fetchAvatarBlob(userId: string, rec: AvatarRecord): Promis
                     }
                     if (blob) break;
                 }
-                if (!blob || revokedBlobFetches.has(key)) return null;
+                if (!blob || revokedBlobFetches.has(key)) {
+                    if (!blob) noteBlobFailure(key);
+                    return null;
+                }
+                failedBlobFetches.delete(key);
                 // A 200 is not proof of an image: storing an error page would become a
                 // permanently broken thumbnail that never re-fetches. Only treat the
                 // decoded format as trustworthy after the body passes this check.
@@ -373,9 +426,18 @@ export function cachedObjectUrlCount(): number {
 }
 
 const cacheListeners = new Set<() => void>();
+let cacheNotifyTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** A gallery opening resolves hundreds of blob object URLs in a burst; every
+ *  resolution used to wake generic cache subscribers (gallery grids, storage
+ *  summaries) separately, turning one open into hundreds of full re-renders.
+ *  Coalesce the burst into a single notification per tick instead. */
 function notifyCacheListeners(): void {
-    for (const listener of cacheListeners) listener();
+    if (cacheNotifyTimer != null) return;
+    cacheNotifyTimer = setTimeout(() => {
+        cacheNotifyTimer = null;
+        for (const listener of cacheListeners) listener();
+    }, 16);
 }
 
 export function subscribeBlobCache(listener: () => void): () => void {
@@ -454,6 +516,7 @@ export function clearBlobUrls(): void {
     for (const entry of blobObjectUrls.values()) URL.revokeObjectURL(entry.url);
     const hadEntries = blobObjectUrls.size > 0;
     blobObjectUrls.clear();
+    failedBlobFetches.clear();
     if (hadEntries) notifyCacheListeners();
 }
 
@@ -535,10 +598,10 @@ export async function pickedImageToDataUrl(file: File, crop?: AvatarCropRect): P
     return blobToDataUrl(file);
 }
 
-export async function avatarToDataUrl(userId: string, rec: AvatarRecord, crop?: AvatarCropRect): Promise<string | null> {
+export async function avatarToDataUrl(userId: string, rec: AvatarRecord, crop?: AvatarCropRect, priority = false): Promise<string | null> {
     // fetchAvatarBlob already walks every path, size and format candidate; a
     // second walk here would only repeat the same dead requests.
-    const blob = await fetchAvatarBlob(userId, rec);
+    const blob = await fetchAvatarBlob(userId, rec, priority);
     if (!blob) return null;
     const type = (blob.type ?? "").toLowerCase().split(";")[0].trim();
     const normalized = normalizeCrop(crop);

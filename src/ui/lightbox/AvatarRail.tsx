@@ -5,11 +5,11 @@
  */
 
 import { classNameFactory } from "@utils/css";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "@webpack/common";
+import { React, useCallback, useEffect, useLayoutEffect, useRef, useState } from "@webpack/common";
 
 import { AvatarRecord } from "../../store";
-import { LightboxItem, lightboxItemKey } from "./useLightboxState";
 import { THUMB_SIZES, useAvatarImage } from "../useAvatarImage";
+import { LightboxItem, lightboxItemKey } from "./useLightboxState";
 
 const cl = classNameFactory("vc-avh-");
 
@@ -20,19 +20,23 @@ const OVERFLOW_EPSILON = 1;
 
 /** Prefers the stored copy, falls back to the CDN. Opening the rail also
  *  back-fills copies for records captured without one (see ProfileThumb). */
-function RailThumb({
-    userId,
-    rec,
-    active,
-    onSelect,
-    innerRef
-}: {
+interface RailThumbProps {
     userId: string;
     rec: AvatarRecord;
     active: boolean;
-    onSelect(): void;
+    index: number;
+    onSelect(i: number): void;
     innerRef?: (el: HTMLImageElement | null) => void;
-}) {
+}
+
+function RailThumbImpl({
+    userId,
+    rec,
+    active,
+    index,
+    onSelect,
+    innerRef
+}: RailThumbProps) {
     const { src, onLoad, onError } = useAvatarImage(userId, rec, THUMB_SIZES, {
         // Inactive thumbs still read an existing local copy, otherwise an old
         // avatar whose CDN URL is gone showed a placeholder until selected.
@@ -57,7 +61,7 @@ function RailThumb({
             decoding="async"
             draggable={false}
             data-thumb="true"
-            onClick={onSelect}
+            onClick={() => onSelect(index)}
             onLoad={onLoad}
             onError={onError}
             onKeyDown={e => {
@@ -66,11 +70,23 @@ function RailThumb({
                 // avatars per press once a thumb takes focus.
                 if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    onSelect();
+                    onSelect(index);
                 }
             }}
         />
     );
+}
+
+/** Opening a gallery lightbox renders one thumbnail per stored record, and the
+ *  active one changes on every navigation. Memoized together with its props so
+ *  only the two thumbs whose active flag flipped actually re-render.
+ *
+ *  `React.memo` is resolved lazily: `@webpack/common`'s React object is filled
+ *  in after plugin modules are evaluated, so calling it at module top level
+ *  throws and takes the whole plugin down. */
+let MemoRailThumb: React.ComponentType<RailThumbProps> | null = null;
+function railThumbComponent(): React.ComponentType<RailThumbProps> {
+    return MemoRailThumb ??= React.memo(RailThumbImpl) as React.ComponentType<RailThumbProps>;
 }
 
 /** Which edges of the rail currently hold content that is scrolled out of view.
@@ -125,22 +141,25 @@ function useRailOverflow(rail: React.RefObject<HTMLDivElement | null>, itemCount
     return overflow;
 }
 
-export function AvatarRail({
-    items,
-    index,
-    onSelect,
-    railRef,
-    registerActiveRef,
-    interactive
-}: {
+interface AvatarRailProps {
     items: readonly LightboxItem[];
     index: number;
     onSelect(i: number): void;
     railRef: React.RefObject<HTMLDivElement | null>;
     registerActiveRef(el: HTMLImageElement | null): void;
     interactive: boolean;
-}) {
+}
+
+function AvatarRailImpl({
+    items,
+    index,
+    onSelect,
+    railRef,
+    registerActiveRef,
+    interactive
+}: AvatarRailProps) {
     const overflow = useRailOverflow(railRef, items.length);
+    const RailThumb = railThumbComponent();
 
     return (
         // The outer frame hosts the fades and must not scroll itself, or they
@@ -158,11 +177,24 @@ export function AvatarRail({
                         userId={entry.userId}
                         rec={entry.rec}
                         active={i === index}
-                        onSelect={() => onSelect(i)}
+                        index={i}
+                        onSelect={onSelect}
                         innerRef={i === index ? registerActiveRef : undefined}
                     />
                 ))}
             </div>
         </div>
     );
+}
+
+/**
+ * Memoized because the lightbox parent re-renders on zoom, crop-drag and
+ * source changes (scale pill, crop rect), while the rail's props stay exactly
+ * the same during those. Without this the whole thumbnail strip re-rendered on
+ * every wheel tick and pointer move.
+ */
+let MemoAvatarRail: React.ComponentType<AvatarRailProps> | null = null;
+export function AvatarRail(props: AvatarRailProps) {
+    const Component = MemoAvatarRail ??= React.memo(AvatarRailImpl) as React.ComponentType<AvatarRailProps>;
+    return <Component {...props} />;
 }

@@ -7,12 +7,12 @@
 import { useSettings } from "@api/Settings";
 import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
-import { Alerts, moment, showToast, useEffect, useReducer, useRef, useState, UserStore } from "@webpack/common";
+import { Alerts, moment, showToast, useEffect, useMemo, useReducer, useRef, UserStore, useState } from "@webpack/common";
 
-import { AvatarRecord, cachedBlobBytes, cachedBlobCount, history, removeRecord, subscribeBlobCache, subscribeHistory } from "../store";
+import { AvatarRecord, cachedBlobBytes, cachedBlobCount, history, removeRecords, subscribeBlobCache, useHistoryRevision } from "../store";
 import { forgetAvatarEvidence } from "../tracking";
+import { downloadAvatar, downloadAvatarsArchive } from "./lightbox/actions";
 import { openAvatarGalleryLightbox } from "./lightbox/Lightbox";
-import { downloadAvatar } from "./lightbox/actions";
 import { mountOverlay, OverlayHandle, pushEscapeHandler } from "./overlay";
 import { THUMB_SIZES, useAvatarImage } from "./useAvatarImage";
 
@@ -37,6 +37,12 @@ function formatMb(bytes: number): string {
 function nameOf(userId: string): string {
     const user = UserStore.getUser(userId);
     return user?.globalName ?? user?.username ?? "Unknown user";
+}
+
+function totalRecordCount(): number {
+    let count = 0;
+    for (const entry of Object.values(history)) count += entry.records.length;
+    return count;
 }
 
 function galleryEntries(): GalleryEntry[] {
@@ -72,17 +78,14 @@ function GalleryThumb({ userId, rec }: { userId: string; rec: AvatarRecord; }) {
 function StorageSummary({ compact = false }: { compact?: boolean; }) {
     const store = useSettings(SETTINGS_PATHS);
     const [, force] = useReducer(x => x + 1, 0);
+    const historyRevision = useHistoryRevision();
 
     useEffect(() => {
-        const unsubscribeHistory = subscribeHistory(force);
         const unsubscribeCache = subscribeBlobCache(force);
-        return () => {
-            unsubscribeHistory();
-            unsubscribeCache();
-        };
+        return () => unsubscribeCache();
     }, []);
 
-    const entries = galleryEntries();
+    const entryCount = useMemo(totalRecordCount, [historyRevision]);
     const copies = cachedBlobCount();
     const used = cachedBlobBytes();
     const budgetMb = Number(store.plugins.AvatarHistory.cacheBudgetMegabytes);
@@ -100,7 +103,7 @@ function StorageSummary({ compact = false }: { compact?: boolean; }) {
                 </span>
                 {!compact && (
                     <span className={cl("gallery-storage-meta")}>
-                        {copies} local cop{copies === 1 ? "y" : "ies"} · {entries.length} record{entries.length === 1 ? "" : "s"}
+                        {copies} local cop{copies === 1 ? "y" : "ies"} · {entryCount} record{entryCount === 1 ? "" : "s"}
                     </span>
                 )}
             </div>
@@ -147,17 +150,14 @@ function GalleryContent({
     useSettings(SETTINGS_PATHS);
     const [, force] = useReducer(x => x + 1, 0);
     const selected = useGallerySelection();
+    const historyRevision = useHistoryRevision();
 
     useEffect(() => {
-        const unsubscribeHistory = subscribeHistory(force);
         const unsubscribeCache = subscribeBlobCache(force);
-        return () => {
-            unsubscribeHistory();
-            unsubscribeCache();
-        };
+        return () => unsubscribeCache();
     }, []);
 
-    const entries = galleryEntries();
+    const entries = useMemo(galleryEntries, [historyRevision]);
     const selectedEntries = entries.filter(entry => selected.has(entry.key));
     const allSelected = entries.length > 0 && selectedEntries.length === entries.length;
     const [page, setPage] = useState(0);
@@ -180,23 +180,16 @@ function GalleryContent({
         const targets = entries.filter(entry => selected.has(entry.key));
         if (!targets.length) return;
         updateGallerySelection(new Set());
-        let deleted = 0;
-        let failed = 0;
-        for (const { userId, rec } of targets) {
-            try {
-                if (await removeRecord(userId, rec)) {
-                    forgetAvatarEvidence(userId, rec.hash);
-                    deleted++;
-                } else {
-                    failed++;
-                }
-            } catch (e) {
-                failed++;
-                log.warn("Failed to delete avatar record", userId, rec.hash, e);
-            }
+        try {
+            const deleted = await removeRecords(targets);
+            for (const { userId, rec } of targets) forgetAvatarEvidence(userId, rec.hash);
+            const failed = targets.length - deleted;
+            if (deleted) showToast({ text: `Deleted ${deleted} avatar${deleted === 1 ? "" : "s"}`, variant: "success" });
+            if (failed) showToast({ text: "Failed to delete some avatars", variant: "critical" });
+        } catch (e) {
+            log.warn("Failed to delete avatar records", e);
+            showToast({ text: "Failed to delete some avatars", variant: "critical" });
         }
-        if (deleted) showToast({ text: `Deleted ${deleted} avatar${deleted === 1 ? "" : "s"}`, variant: "success" });
-        if (failed) showToast({ text: "Failed to delete some avatars", variant: "critical" });
     };
 
     const confirmDeleteSelected = (): void => {
@@ -215,9 +208,11 @@ function GalleryContent({
     const downloadSelected = async (): Promise<void> => {
         const targets = entries.filter(entry => selected.has(entry.key));
         if (!targets.length) return;
-        for (const { userId, rec } of targets) {
-            await downloadAvatar(userId, rec);
+        if (targets.length === 1) {
+            await downloadAvatar(targets[0].userId, targets[0].rec);
+            return;
         }
+        await downloadAvatarsArchive(targets);
     };
 
     return (
