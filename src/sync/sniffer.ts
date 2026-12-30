@@ -11,6 +11,7 @@ import { canObserveResourceTiming, canUseDomSniffer, hasDomSnapshot, requestFram
 import {
     CDN_AVATAR_MARKER,
     RESOURCE_SWEEP_INTERVAL_MS,
+    RESOURCE_TIMING_BUFFER_LIMIT,
     SEEN_LIMIT
 } from "../config";
 import { AvatarRecord, fetchAvatarBlob, getHistory, getStoreGeneration, recordAvatarSeen, sameHash, setLastSeen, updateRecord } from "../store";
@@ -28,6 +29,7 @@ const OWN_UI_SELECTOR = ".vc-avh-profile-section, .vc-avh-lightbox-backdrop, .vc
 
 let observer: MutationObserver | null = null;
 let sweepTimer: number | null = null;
+let resourceBufferHandler: (() => void) | null = null;
 let waitReady: Promise<boolean> | null = null;
 let enabled: () => boolean = () => false;
 let shouldTrackUser: (userId: string) => boolean = () => false;
@@ -55,14 +57,14 @@ function manageSeenLimit(): void {
     }
 }
 
-function makeRecord(raw: string, avatarId?: string): AvatarRecord | null {
+function makeRecord(raw: string, avatarId?: string, timestamp = Date.now()): AvatarRecord | null {
     const match = raw.match(/^(a_)?([0-9a-f]{32})$/i);
     if (!match) return null;
     const animated = Boolean(match[1]);
     return {
         hash: (animated ? "a_" : "") + match[2].toLowerCase(),
         avatarId,
-        timestamp: Date.now(),
+        timestamp,
         format: animated ? "gif" : "png",
         size: 0,
         hasBlob: false,
@@ -77,7 +79,7 @@ function recordHashQuietly(userId: string, hash: string, avatarId?: string): voi
         .catch(e => log.warn(`Sniffer: failed to record ${userId}/${hash}`, e));
 }
 
-export async function recordHash(userId: string, hash: string, avatarId?: string): Promise<void> {
+export async function recordHash(userId: string, hash: string, avatarId?: string, timestamp?: number): Promise<void> {
     if (!enabled()) return;
     const generation = getStoreGeneration();
     if (!storeWasReady) {
@@ -87,7 +89,7 @@ export async function recordHash(userId: string, hash: string, avatarId?: string
         if (!enabled()) return;
     }
     if (!shouldTrackUser(userId)) return;
-    const rec = makeRecord(hash, avatarId);
+    const rec = makeRecord(hash, avatarId, timestamp);
     if (!rec) return;
     // Archived observations are deduped by avatarId; live observations are
     // tracked as "current live hash" so repeated renders stay quiet while
@@ -292,7 +294,7 @@ export function sweepResourceTiming(): void {
         let sig: string;
         if (el.tagName === "IMG") {
             const img = el as HTMLImageElement;
-            sig = `${img.currentSrc || img.src}|${img.srcset ?? ""}`;
+            sig = `${img.currentSrc || img.src}|${img.srcset ?? ""}|${el.getAttribute("style") ?? ""}`;
         } else {
             sig = el.getAttribute("style") ?? "";
         }
@@ -316,6 +318,23 @@ export function startRecentSync(isEnabled: () => boolean, ready: Promise<boolean
         log.info("DOM sniffer unavailable in this host; passive DOM sync disabled");
     }
     if (canObserveResourceTiming() || hasDomSnapshot()) {
+        if (canObserveResourceTiming()) {
+            // Chrome stops recording resource entries once the buffer is full;
+            // raise it and drain it on overflow instead of going blind.
+            try {
+                performance.setResourceTimingBufferSize(RESOURCE_TIMING_BUFFER_LIMIT);
+            } catch { }
+            resourceBufferHandler = () => {
+                sweepResourceTiming();
+                try {
+                    performance.clearResourceTimings();
+                } catch { }
+                lastResourceIndex = 0;
+            };
+            try {
+                performance.addEventListener("resourcetimingbufferfull", resourceBufferHandler);
+            } catch { }
+        }
         sweepTimer = setInterval(sweepResourceTiming, RESOURCE_SWEEP_INTERVAL_MS) as unknown as number;
         sweepResourceTiming();
     }
@@ -328,6 +347,12 @@ export function stopRecentSync(): void {
         clearInterval(sweepTimer);
         sweepTimer = null;
     }
+    if (resourceBufferHandler && canObserveResourceTiming()) {
+        try {
+            performance.removeEventListener("resourcetimingbufferfull", resourceBufferHandler);
+        } catch { }
+    }
+    resourceBufferHandler = null;
     enabled = () => false;
     shouldTrackUser = () => false;
     waitReady = null;

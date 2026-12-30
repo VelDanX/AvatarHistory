@@ -93,24 +93,35 @@ export function useLightboxState(
         if (next) setSelectedKey(lightboxItemKey(next));
     }, [fallbackIndex, items, recCount, selectedIndex]);
 
-    // Focus the key sink and wire up the global Esc/arrow consumers.
+    // Focus the key sink once on mount. Doing it in an effect keyed on `go`
+    // refocused it on every navigation and stole focus from the rail.
     useEffect(() => {
-        const el = keySinkRef.current;
-        if (el) el.focus();
+        keySinkRef.current?.focus();
+    }, []);
 
+    const goRef = useRef(go);
+    goRef.current = go;
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
+
+    // Global Esc/arrow consumers. Stable for the whole lifetime: the handler
+    // reads the latest `go`/`onClose` through refs instead of re-subscribing
+    // (and refocusing the key sink) on every index change.
+    useEffect(() => {
         const onKeyDown = (e: KeyboardEvent): void => {
-            // A context menu owns Escape/arrows while it is open; do not close
-            // or switch the lightbox underneath it. Do not check defaultPrevented:
-            // Discord's own window listeners mark Escape handled before ours runs,
-            // which previously swallowed the close key entirely.
-            if (document.querySelector(".vc-avh-lb-menu")) return;
-            if (e.key === "Escape") onClose();
-            else if (e.key === "ArrowLeft" || e.key === "ArrowRight") go(e.key === "ArrowLeft" ? -1 : 1);
+            // A context menu or confirm bar owns Escape/arrows while open; do
+            // not close, switch or confirm underneath it. Do not check
+            // defaultPrevented: Discord's own window listeners mark Escape
+            // handled before ours runs, which previously swallowed the close
+            // key entirely.
+            if (document.querySelector(".vc-avh-lb-menu, .vc-avh-lb-confirm")) return;
+            if (e.key === "Escape") onCloseRef.current();
+            else if (e.key === "ArrowLeft" || e.key === "ArrowRight") goRef.current(e.key === "ArrowLeft" ? -1 : 1);
         };
         window.addEventListener("keydown", onKeyDown);
 
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [go, onClose]);
+    }, []);
 
     // Close when history becomes empty; move to a neighbouring record if the
     // selected one was deleted.

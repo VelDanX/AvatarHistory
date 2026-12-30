@@ -249,7 +249,12 @@ function queuePersist(): Promise<void> {
         const payload: StoredHistory = { version: HISTORY_VERSION, users: history };
         return set(HISTORY_KEY, payload);
     });
-    persistChain = write.catch(e => log.warn("Writing avatar history failed", e));
+    persistChain = write.catch(e => {
+        // Keep the change marked dirty so a later flush (shutdown included) can
+        // retry it instead of treating a failed write as already saved.
+        historyDirty = true;
+        log.warn("Writing avatar history failed", e);
+    });
     return write;
 }
 
@@ -301,8 +306,10 @@ export async function flushHistory(): Promise<void> {
     historyFlushDue = 0;
     if (!historyDirty) {
         // A coalesced write may still be in flight; shutdown must not finish
-        // before it settles even though there is nothing new to persist.
+        // before it settles even though there is nothing new to persist. If
+        // that write fails, its catch re-marks the store dirty — retry once.
         await persistChain;
+        if (historyDirty) await persistHistory();
         return;
     }
     await persistHistory();

@@ -10,6 +10,7 @@ import { moment } from "@webpack/common";
 
 import { AvatarRecord, useHistory } from "../store";
 import { openAvatarLightbox } from "./lightbox/Lightbox";
+import { lightboxItemKey } from "./lightbox/useLightboxState";
 import { THUMB_SIZES, useAvatarImage } from "./useAvatarImage";
 
 const cl = classNameFactory("vc-avh-");
@@ -28,8 +29,10 @@ function ProfileThumb({ userId, rec, index }: { userId: string; rec: AvatarRecor
     const date = moment(rec.timestamp).format("D MMM YYYY H:mm");
     const label = current ? `Current avatar, ${date}` : date;
     // Opens the gallery on this very avatar, so the preview is a shortcut into
-    // the history rather than a second "open the latest" button.
-    const open = () => openAvatarLightbox(userId, index);
+    // the history rather than a second "open the latest" button. Keyed by
+    // avatar so a newly recorded change between render and click cannot shift
+    // the index onto a different record.
+    const open = () => openAvatarLightbox(userId, index, lightboxItemKey({ userId, rec }));
 
     return (
         <img
@@ -55,7 +58,7 @@ function ProfileThumb({ userId, rec, index }: { userId: string; rec: AvatarRecor
     );
 }
 
-export function AvatarHistoryProfileSection({ userId }: { userId: string }) {
+export function AvatarHistoryProfileSection({ userId }: { userId: string; }) {
     const recs = useHistory(userId);
 
     if (!recs.length) return null;
@@ -68,11 +71,11 @@ export function AvatarHistoryProfileSection({ userId }: { userId: string }) {
                 className={cl("profile-header")}
                 role="button"
                 tabIndex={0}
-                onClick={() => openAvatarLightbox(userId, 0)}
+                onClick={() => openAvatarLightbox(userId, 0, lightboxItemKey({ userId, rec: recs[0] }))}
                 onKeyDown={e => {
                     if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
-                        openAvatarLightbox(userId, 0);
+                        openAvatarLightbox(userId, 0, lightboxItemKey({ userId, rec: recs[0] }));
                     }
                 }}
             >

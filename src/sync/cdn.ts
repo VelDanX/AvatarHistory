@@ -8,7 +8,7 @@ import { Logger } from "@utils/Logger";
 
 import { type AvatarFormat, avatarFormatsFor, buildAvatarUrl } from "../cdnUrl";
 import { CDN_CHECK_TIMEOUT_MS, CDN_CONTROL_TTL_MS, GAP_FILL_STAGGER_MS } from "../config";
-import { AvatarRecord, getHistory, getStoreGeneration, removeRecord } from "../store";
+import { AvatarRecord, getHistory, getStoreGeneration, removeRecord, sameHash } from "../store";
 import { markOwnRequest } from "./ownRequests";
 
 const log = new Logger("AvatarHistory");
@@ -107,17 +107,26 @@ function probeImage(url: string): Promise<ProbeResult> {
 
 let controlCheckedAt = 0;
 let controlAlive = false;
+let controlProbe: Promise<boolean> | null = null;
 
 /** Whether the CDN is reachable at all, cached for `CDN_CONTROL_TTL_MS`. */
 async function cdnReachable(): Promise<boolean> {
     const now = Date.now();
     if (now - controlCheckedAt < CDN_CONTROL_TTL_MS) return controlAlive;
-    // Cache-busted: an answer cached from before the network dropped would make
-    // every later failure look like a confirmed 404.
-    controlAlive = await probeImage(`${CDN_CONTROL_URL}?cb=${now}`) === "ok";
-    controlCheckedAt = now;
-    log.info(`CDN control asset: ${controlAlive ? "alive" : "dead"}`);
-    return controlAlive;
+    // Concurrent failing probes share one control asset request instead of
+    // stampeding the CDN during an outage.
+    if (controlProbe) return controlProbe;
+    controlProbe = (async () => {
+        // Cache-busted: an answer cached from before the network dropped would make
+        // every later failure look like a confirmed 404.
+        controlAlive = await probeImage(`${CDN_CONTROL_URL}?cb=${now}`) === "ok";
+        controlCheckedAt = now;
+        log.info(`CDN control asset: ${controlAlive ? "alive" : "dead"}`);
+        return controlAlive;
+    })().finally(() => {
+        controlProbe = null;
+    });
+    return controlProbe;
 }
 
 export async function cdnAvatarExists(userId: string, hash: string, formats: AvatarFormat[], avatarId?: string): Promise<CdnProbeResult> {
@@ -168,16 +177,22 @@ export async function purgeInvalidRecords(
         if (paced) await new Promise(r => setTimeout(r, GAP_FILL_STAGGER_MS));
         if (generation !== getStoreGeneration()) break;
         paced = true;
-        const formats = avatarFormatsFor(rec.format);
+        // The record may have gained a local copy (or been deleted) while this
+        // walk was awaiting; never purge a record that now has a blob.
+        const live = getHistory(userId).find(r => sameHash(r.hash, rec.hash));
+        if (!live || live.hasBlob) continue;
+        const formats = avatarFormatsFor(live.format);
         // Only remove on a definitively negative check — never drop a valid
         // record over a flaky network.
-        const verdict = await checker(userId, rec.hash, formats, rec.avatarId);
+        const verdict = await checker(userId, live.hash, formats, live.avatarId);
         if (generation !== getStoreGeneration()) break;
         if (verdict !== false) continue;
-        if (await removeRecord(userId, rec)) {
+        const current = getHistory(userId).find(r => sameHash(r.hash, rec.hash));
+        if (!current || current.hasBlob) continue;
+        if (await removeRecord(userId, current)) {
             removed++;
-            onRemoved?.(rec);
-            log.info(`Removed invalid avatar ${rec.hash} for ${userId}`);
+            onRemoved?.(current);
+            log.info(`Removed invalid avatar ${current.hash} for ${userId}`);
         }
     }
     if (removed) log.info(`Purged ${removed} invalid avatar record(s) for ${userId}`);

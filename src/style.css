@@ -510,6 +510,9 @@
     transform: translateX(-50%);
     display: flex;
     align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    max-width: calc(100vw - 24px);
     gap: 6px;
     padding: 8px;
     border-radius: 18px;
@@ -645,7 +648,7 @@
     border: none;
     border-radius: 8px;
     background: rgb(255 255 255 / 10%);
-    color: var(--text-muted) !important;
+    color: var(--text-muted);
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
@@ -1052,6 +1055,12 @@
     pointer-events: none;
 }
 
+.vc-avh-gallery-thumb-wrap {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
 .vc-avh-gallery-check {
     position: absolute;
     top: 3px;
@@ -1083,6 +1092,24 @@
     gap: 8px;
 }
 
+.vc-avh-gallery-confirm {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid #da373c66;
+    border-radius: 8px;
+    background: #da373c14;
+}
+
+.vc-avh-gallery-confirm-text {
+    flex: 1 1 220px;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    line-height: 1.35;
+}
+
 .vc-avh-gallery-btn {
     height: 30px;
     padding: 0 12px;
@@ -1108,12 +1135,12 @@
 
 .vc-avh-gallery-btn-danger {
     background: #da373c;
-    color: var(--text-muted);
+    color: var(--white-500);
 }
 
 .vc-avh-gallery-btn-danger:hover {
     background: #f23f43;
-    color: var(--text-muted);
+    color: var(--white-500);
 }
 
 .vc-avh-gallery-empty {
@@ -1394,4 +1421,29 @@
     /* Discord's context menu layer sits at z-index 9999; stay below it so
      * menus opened from these overlays (gear, image, set) paint on top. */
     z-index: 9998;
+}
+
+/* Keyboard focus ring for the plugin's own interactive controls. */
+.vc-avh-gallery-tile:focus-within,
+.vc-avh-gallery-btn:focus-visible,
+.vc-avh-gallery-check:focus-visible,
+.vc-avh-transfer-btn:focus-visible,
+.vc-avh-lb-btn:focus-visible,
+.vc-avh-lb-nav-btn:focus-visible,
+.vc-avh-lb-confirm-btn:focus-visible,
+.vc-avh-crop-btn:focus-visible,
+.vc-avh-crop-handle:focus-visible,
+.vc-avh-crop-square:focus-visible,
+.vc-avh-tracked-overview-id:focus-visible,
+.vc-avh-tracked-overview-remove:focus-visible {
+    outline: 2px solid var(--interactive-active);
+    outline-offset: 2px;
+}
+
+.vc-avh-gallery-open:focus-visible {
+    outline: none;
+}
+
+.vc-avh-gallery-window:focus {
+    outline: none;
 }

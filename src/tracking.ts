@@ -142,13 +142,18 @@ async function fetchAvatarBytesForCompare(
 ): Promise<Uint8Array | null> {
     const formats = [preferredFormat, ...avatarFormatsFor(preferredFormat)]
         .filter((format, index, all) => all.indexOf(format) === index);
+    // One shared deadline for the whole walk: each candidate used to get its
+    // own 20 s timeout, so a dead CDN could hold a gateway event for minutes.
+    const deadline = Date.now() + BLOB_FETCH_TIMEOUT_MS;
     for (const format of formats) {
         for (const url of buildAvatarUrlFallbacks(userId, hash, format, avatarId, [256])) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) return null;
             // A comparison request is still a plugin request: without this the
             // resource sweep would read it as the user's live avatar.
             markOwnRequest(url);
             const control = new AbortController();
-            const timer = setTimeout(() => control.abort(), BLOB_FETCH_TIMEOUT_MS);
+            const timer = setTimeout(() => control.abort(), Math.min(BLOB_FETCH_TIMEOUT_MS, remaining));
             try {
                 const res = await fetch(url, { credentials: "omit", signal: control.signal });
                 if (!res.ok) continue;
@@ -295,26 +300,31 @@ async function getSweepIds(): Promise<string[]> {
     return sweepTargetIds(settings.store.trackFriends).filter(delayedUserIds());
 }
 
-let gapFillRunning = false;
+let gapFillPromise: Promise<void> | null = null;
+let gapFillToken = 0;
 let gapFillAgain = false;
 
-export async function fillHistoryGaps(): Promise<void> {
-    if (gapFillRunning) {
-        gapFillAgain = true;
-        return;
-    }
-    gapFillRunning = true;
-    try {
+export function fillHistoryGaps(): Promise<void> {
+    if (gapFillPromise) {
         // A trackFriends toggle can land while the startup pass is still walking
-        // a different target set; run another pass afterwards instead of joining
-        // the stale one.
-        do {
-            gapFillAgain = false;
-            await runGapFill();
-        } while (gapFillAgain);
-    } finally {
-        gapFillRunning = false;
+        // a different target set; queue another pass and let the caller await
+        // the same chain instead of joining a stale one.
+        gapFillAgain = true;
+        return gapFillPromise;
     }
+    const token = ++gapFillToken;
+    const run = (async () => {
+        try {
+            do {
+                gapFillAgain = false;
+                await runGapFill();
+            } while (gapFillAgain);
+        } finally {
+            if (gapFillToken === token) gapFillPromise = null;
+        }
+    })();
+    gapFillPromise = run;
+    return run;
 }
 
 async function runGapFill(): Promise<void> {
@@ -529,6 +539,9 @@ export function stopBackgroundSync(): void {
     setPollSettingsListener(null);
     setTrackSelfListener(null);
     setTrackFriendsListener(null);
+    gapFillAgain = false;
+    gapFillToken++;
+    gapFillPromise = null;
     backgroundSync?.stop();
     backgroundSync = null;
 }

@@ -66,6 +66,13 @@ export const BLOB_FETCH_SIZES = [1024, 512, 256];
 /** How often the sniffer rescans resource timings / page images. */
 export const RESOURCE_SWEEP_INTERVAL_MS = 30_000;
 
+/**
+ * Raised from Chromium's 250-entry default. Once that buffer is full, new
+ * resource entries are silently dropped and the timing half of the sniffer goes
+ * blind for the rest of the session; the overflow event drains and clears it.
+ */
+export const RESOURCE_TIMING_BUFFER_LIMIT = 20_000;
+
 /** Cheap substring pre-filter before running the avatar regex. */
 export const CDN_AVATAR_MARKER = "cdn.discordapp.com/avatars/";
 

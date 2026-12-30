@@ -61,9 +61,11 @@ let escapeHeld = false;
 // Escape cannot cascade through the modals stacked underneath an overlay.
 function onEscapeCapture(e: KeyboardEvent): void {
     if (e.key !== "Escape" && e.code !== "Escape") return;
-    // No overlay of ours is open: leave every Escape press to the client
-    // untouched, including its repeats.
-    if (!escapeStack.length) return;
+    // No overlay of ours is open and no overlay-owned press is held: leave the
+    // client's Escape handling untouched. A held key from an overlay press
+    // stays swallowed until keyup, or closing our overlay would cascade into
+    // the modal underneath.
+    if (!escapeStack.length && !escapeHeld) return;
     // A repeat means the key is still held from the press that was already
     // handled (possibly after our overlay unmounted). Swallow it whole.
     if (e.repeat || escapeHeld) {

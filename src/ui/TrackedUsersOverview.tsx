@@ -96,7 +96,7 @@ export function TrackedUsersOverview() {
             </div>
             {entries.length === 0 ? (
                 <div className={cl("tracked-overview-empty")}>
-                    Nothing tracked yet — enable a toggle above or use right-click → "Track avatar changes".
+                    Nothing tracked yet — enable a toggle below or use right-click → "Track avatar changes".
                 </div>
             ) : (
                 <div className={cl("tracked-overview-list")}>

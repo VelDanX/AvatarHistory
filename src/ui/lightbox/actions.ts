@@ -59,14 +59,19 @@ export function downloadSizeFor(rec: AvatarRecord): number | null {
 
 async function fetchAvatarBlobAtSize(userId: string, rec: AvatarRecord, size: number): Promise<Blob | null> {
     const formats = [rec.format, ...(["png", "webp", "gif"] as const).filter(f => f !== rec.format)];
+    // One deadline for the whole candidate walk: a dead CDN could otherwise
+    // hold a download for 6 × 20 s per avatar.
+    const deadline = Date.now() + BLOB_FETCH_TIMEOUT_MS;
     for (const format of formats) {
         const urls = buildAvatarUrlFallbacks(userId, rec.hash, format, rec.avatarId, [size]);
         for (const url of urls) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) return null;
             // Own request: the resource sweep must not mistake this download for
             // an avatar the user is actually wearing right now.
             markOwnRequest(url);
             const control = new AbortController();
-            const timer = setTimeout(() => control.abort(), BLOB_FETCH_TIMEOUT_MS);
+            const timer = setTimeout(() => control.abort(), Math.min(BLOB_FETCH_TIMEOUT_MS, remaining));
             try {
                 const res = await fetch(url, { credentials: "omit", signal: control.signal });
                 if (!res.ok) continue;

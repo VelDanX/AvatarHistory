@@ -603,10 +603,10 @@ export async function pickedImageToDataUrl(file: File, crop?: AvatarCropRect): P
     const type = file.type.toLowerCase().split(";")[0].trim();
     // Discord accepts PNG, GIF and JPEG avatars. Anything else the picker or
     // the clipboard can hand us (WebP, BMP, SVG…) is converted to PNG instead
-    // of being uploaded with a MIME type Discord rejects.
-    if (type === "image/png" || type === "image/gif" || type === "image/jpeg" || type === "image/jpg") {
-        return blobToDataUrl(file);
-    }
+    // of being uploaded with a MIME type Discord rejects. `image/jpg` is a
+    // nonstandard alias for `image/jpeg` and is normalized as well.
+    if (type === "image/png" || type === "image/gif") return blobToDataUrl(file, type);
+    if (type === "image/jpeg" || type === "image/jpg") return blobToDataUrl(file, "image/jpeg");
     return blobToPngDataUrl(file);
 }
 
@@ -651,13 +651,17 @@ function blobToCroppedPngDataUrl(blob: Blob, crop: AvatarCropRect): Promise<stri
                 finish(null);
                 return;
             }
-            const sw = Math.max(1, Math.round(img.naturalWidth * crop.size));
-            const sh = Math.max(1, Math.round(img.naturalHeight * crop.size));
-            const sx = Math.round(img.naturalWidth * crop.x);
-            const sy = Math.round(img.naturalHeight * crop.y);
+            // The preview frame is a square with `object-fit: cover`, so only the
+            // centre square of a non-square source is visible. Map the crop square
+            // through that same cover fit, or a cropped landscape/portrait image
+            // would be cut from coordinates the user never saw.
+            const side = Math.min(img.naturalWidth, img.naturalHeight);
+            const offsetX = (img.naturalWidth - side) / 2;
+            const offsetY = (img.naturalHeight - side) / 2;
+            const out = Math.min(1024, Math.max(1, Math.round(side * crop.size)));
+            const sx = Math.round(offsetX + side * crop.x);
+            const sy = Math.round(offsetY + side * crop.y);
             const canvas = document.createElement("canvas");
-            // Keep the crop's own resolution (capped at 1024) instead of upscaling a tiny square.
-            const out = Math.min(1024, Math.max(1, Math.min(sw, sh)));
             canvas.width = out;
             canvas.height = out;
             const ctx = canvas.getContext("2d");
@@ -667,7 +671,7 @@ function blobToCroppedPngDataUrl(blob: Blob, crop: AvatarCropRect): Promise<stri
             }
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = "high";
-            ctx.drawImage(img, sx, sy, sw, sh, 0, 0, out, out);
+            ctx.drawImage(img, sx, sy, Math.max(1, Math.round(side * crop.size)), Math.max(1, Math.round(side * crop.size)), 0, 0, out, out);
             finish(canvas.toDataURL("image/png"));
         };
         img.onerror = () => finish(null);

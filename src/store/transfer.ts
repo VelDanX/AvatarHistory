@@ -9,7 +9,7 @@ import { Logger } from "@utils/Logger";
 
 import { BLOB_BUDGET_BYTES, IMPORT_MAX_FILE_BYTES, IMPORT_MAX_RECORDS, IMPORT_MAX_USERS, IMPORT_MIN_TIMESTAMP_MS } from "../config";
 import { blobToDataUrl, cacheBlobWithinBudget, measureIfNeeded } from "./blobs";
-import { getHistory, getLastSeenAt, history, isStoreHydrated, notifyListeners, persistHistory, updateRecord } from "./history";
+import { getHistory, getLastSeenAt, getStoreGeneration, history, isStoreHydrated, notifyListeners, persistHistory, updateRecord } from "./history";
 import { AvatarRecord, blobKeyFor, sameHash, UserHistory } from "./types";
 
 const log = new Logger("AvatarHistory");
@@ -140,6 +140,14 @@ export async function parseImport(data: string, onProgress?: (done: number, tota
         blobData.set(`${userId}:${hash}`, value);
     }
     const now = Date.now();
+    // A reset, restart or stop while the import awaits (IndexedDB, data-URL
+    // decode) supersedes it; every write and the rollback check this generation
+    // so a stale import can never repopulate the fresh store.
+    const generation = getStoreGeneration();
+    const isStale = (): boolean => generation !== getStoreGeneration() || !isStoreHydrated();
+    const assertLive = (): void => {
+        if (isStale()) throw new Error("Avatar history changed during import");
+    };
     let imported = 0;
     let changed = false;
     const snapshots = new Map<string, UserHistory | undefined>();
@@ -154,13 +162,16 @@ export async function parseImport(data: string, onProgress?: (done: number, tota
     };
 
     const importBlob = async (userId: string, rec: AvatarRecord, allowExisting: boolean): Promise<void> => {
+        if (isStale()) return;
         const rawDataUrl = blobData.get(`${userId}:${rec.hash.toLowerCase()}`);
         if (typeof rawDataUrl !== "string" || !IMPORT_BLOB_RE.test(rawDataUrl)
             || rawDataUrl.length > MAX_IMPORT_DATA_URL_CHARS) return;
         const key = blobKeyFor(userId, rec.hash);
         if (!allowExisting && await get<Blob>(key)) return;
+        if (isStale()) return;
         try {
             const blob = await (await fetch(rawDataUrl)).blob();
+            if (isStale()) return;
             const type = (blob.type ?? "").toLowerCase();
             if (!/^image\/(png|gif|webp)$/.test(type)) return;
             if (blob.size > BLOB_BUDGET_BYTES) {
@@ -171,8 +182,10 @@ export async function parseImport(data: string, onProgress?: (done: number, tota
             const stored = await cacheBlobWithinBudget(userId, rec, key, blob);
             if (stored) {
                 importedBlobKeys.push(key);
+                if (isStale()) return;
                 changed = true;
             } else {
+                if (isStale()) return;
                 updateRecord(userId, rec, { size: blob.size });
             }
         } catch (e) {
@@ -184,6 +197,7 @@ export async function parseImport(data: string, onProgress?: (done: number, tota
 
     try {
         for (const [userId, recs] of userEntries) {
+            assertLive();
             if (!IMPORT_USER_ID_RE.test(userId) || !Array.isArray(recs)) continue;
             const existing = getHistory(userId);
             const fresh: AvatarRecord[] = [];
@@ -199,6 +213,7 @@ export async function parseImport(data: string, onProgress?: (done: number, tota
                 if (!blobData.has(`${userId}:${rec.hash.toLowerCase()}`)) continue;
                 const key = blobKeyFor(userId, rec.hash);
                 const storedBlob = rec.hasBlob ? await get<Blob>(key) : null;
+                assertLive();
                 if (storedBlob) continue;
                 if (!snapshots.has(userId)) snapshots.set(userId, history[userId]);
                 const beforeKeys = importedBlobKeys.length;
@@ -209,36 +224,74 @@ export async function parseImport(data: string, onProgress?: (done: number, tota
                 }
             }
             if (!fresh.length) continue;
+            assertLive();
+            // Re-read and merge into the *live* record list: an observation
+            // recorded while the loops above awaited must not be dropped by
+            // assigning the pre-await `existing` snapshot.
+            const current = getHistory(userId);
+            const additions = fresh.filter(clean => !current.some(r => sameHash(r.hash, clean.hash)));
+            // An imported hash may also have been observed live during the
+            // awaits; restore its embedded copy even though no record is added.
+            const newlyObserved = fresh.filter(clean => {
+                if (!blobData.has(`${userId}:${clean.hash.toLowerCase()}`)) return false;
+                const live = current.find(r => sameHash(r.hash, clean.hash));
+                return live != null && !live.hasBlob;
+            });
+            if (!additions.length && !newlyObserved.length) continue;
             if (!snapshots.has(userId)) snapshots.set(userId, history[userId]);
-            // Keep the local lastSeenAt: imported records are historical and carry no
-            // observation time, so they must not look "confirmed" to the sweep.
-            const records = [...existing, ...fresh].sort((a, b) => b.timestamp - a.timestamp);
-            history[userId] = { records, lastSeenAt: getLastSeenAt(userId) };
-            imported += fresh.length;
-            changed = true;
-            for (const rec of fresh) await importBlob(userId, rec, false);
+            if (additions.length) {
+                // Keep the local lastSeenAt: imported records are historical and carry no
+                // observation time, so they must not look "confirmed" to the sweep.
+                const records = [...current, ...additions].sort((a, b) => b.timestamp - a.timestamp);
+                history[userId] = { records, lastSeenAt: getLastSeenAt(userId) };
+                imported += additions.length;
+                changed = true;
+            }
+            for (const rec of additions) {
+                assertLive();
+                await importBlob(userId, rec, false);
+            }
+            for (const clean of newlyObserved) {
+                assertLive();
+                const live = getHistory(userId).find(r => sameHash(r.hash, clean.hash));
+                if (!live || live.hasBlob) continue;
+                const beforeKeys = importedBlobKeys.length;
+                await importBlob(userId, live, false);
+                if (importedBlobKeys.length > beforeKeys) {
+                    imported++;
+                    changed = true;
+                }
+            }
         }
         if (!changed) return 0;
+        assertLive();
         notifyListeners();
         await persistHistory();
         onProgress?.(totalBlobs, totalBlobs);
         return imported;
     } catch (e) {
         // All-or-nothing: restore the pre-import in-memory state and remove
-        // blob copies this import managed to cache before the failure.
-        for (const [userId, previous] of snapshots) {
-            if (previous) history[userId] = previous;
-            else delete history[userId];
+        // blob copies this import managed to cache before the failure. A stale
+        // import (reset/stop in between) must not restore its old snapshot over
+        // the newer store.
+        const live = !isStale();
+        if (live) {
+            for (const [userId, previous] of snapshots) {
+                if (previous) history[userId] = previous;
+                else delete history[userId];
+            }
+            notifyListeners();
         }
-        notifyListeners();
         if (importedBlobKeys.length) {
             await delMany(importedBlobKeys).catch(err =>
                 log.warn("Rolling back imported avatar blobs failed", err));
         }
         // A coalesced flush may already have written part of the import to
         // disk; persist the restored snapshot so a restart does not resurrect it.
-        await persistHistory().catch(err =>
-            log.warn("Rolling back avatar history import failed to persist", err));
+        if (live) {
+            await persistHistory().catch(err =>
+                log.warn("Rolling back avatar history import failed to persist", err));
+        }
         throw e;
     }
 }

@@ -81,10 +81,21 @@ export async function pullRecentFromServer(): Promise<number> {
         // already recorded, the archived variant is just a twin of the current
         // avatar — don't add it as a second, visually identical entry.
         const liveHash = UserStore.getCurrentUser()?.avatar?.toLowerCase() ?? null;
+        // The endpoint returns the current avatar first and older ones after it,
+        // but carries no dates. Anchor the timestamps at the current avatar's
+        // record (or a fresh "now" when it is not in history yet) and let each
+        // older archive entry step strictly below it, so the current avatar
+        // stays first instead of the last-probed archive entry landing on top.
+        const currentHash = recents[0]?.hash;
+        const currentRecord = currentHash
+            ? recs.find(r => sameHash(r.hash, currentHash))
+                ?? (liveHash ? recs.find(r => sameHash(r.hash, liveHash)) : undefined)
+            : undefined;
+        const anchor = currentRecord?.timestamp ?? Math.max(Date.now(), (recs[0]?.timestamp ?? 0) + 1);
         for (let i = 0; i < recents.length; i++) {
             const { hash, avatarId } = recents[i];
             if (i === 0 && liveHash && hash.toLowerCase() !== liveHash && recs.some(r => sameHash(r.hash, liveHash))) continue;
-            await recordHash(userId, hash, avatarId);
+            await recordHash(userId, hash, avatarId, anchor - i);
         }
         for (const rec of recents) {
             const known = getHistory(userId).find(r => sameHash(r.hash, rec.hash));

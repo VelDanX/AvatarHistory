@@ -79,8 +79,8 @@ export function closeAvatarLightbox(): void {
     }
 }
 
-export function openAvatarLightbox(userId: string, initialIndex = 0): void {
-    openLightboxOverlay({ kind: "user", userId }, initialIndex);
+export function openAvatarLightbox(userId: string, initialIndex = 0, initialKey?: string): void {
+    openLightboxOverlay({ kind: "user", userId }, initialIndex, initialKey);
 }
 
 export function openAvatarGalleryLightbox(initialKey?: string): void {
@@ -106,7 +106,7 @@ function openLightboxOverlay(source: LightboxSource, initialIndex: number, initi
 
 /** Largest scale the stage image zooms to; 1 is the fit size. */
 const ZOOM_MIN = 1;
-const ZOOM_MAX = 4;
+const ZOOM_MAX = 5;
 /** Scale a double-click jumps to from the fit size. */
 const ZOOM_CLICK = 2;
 
@@ -330,7 +330,13 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
         if (confirmEscapeRef.current?.()) return true;
         if (cropEscapeRef.current?.()) return true;
         // Let an open context menu consume Escape without closing the viewer.
-        if (document.querySelector(".vc-avh-lb-menu")) return false;
+        if (document.querySelector(".vc-avh-lb-menu")) {
+            // Close the menu here instead of returning false: the press belongs
+            // to this overlay, and letting it reach Discord would close the
+            // settings modal underneath as well.
+            ContextMenuApi.closeContextMenu();
+            return true;
+        }
         escapeRef.current();
         return true;
     }), []);
@@ -359,6 +365,15 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
 
     const [deleteTarget, setDeleteTarget] = useState<LightboxItem | null>(null);
     const [confirmClear, setConfirmClear] = useState(false);
+    // Only one confirm bar can own the slot at a time.
+    const openDeleteConfirm = (target: LightboxItem): void => {
+        setConfirmClear(false);
+        setDeleteTarget(target);
+    };
+    const openClearConfirm = (): void => {
+        setDeleteTarget(null);
+        setConfirmClear(true);
+    };
     const [cropTarget, setCropTarget] = useState<LightboxItem | null>(null);
     const [localCrop, setLocalCrop] = useState<{ file: File; url: string; dims?: { width: number; height: number; }; } | null>(null);
     const [crop, setCrop] = useState<CropRect>({ x: 0, y: 0, size: 1 });
@@ -379,7 +394,9 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     // A record-scoped confirmation must not follow navigation to another hash.
     // The captured target below also covers a confirm click in the same frame.
     useEffect(() => {
+        navEpochRef.current++;
         setDeleteTarget(null);
+        setConfirmClear(false);
         setCropTarget(null);
         setLocalCrop(prev => {
             if (prev) URL.revokeObjectURL(prev.url);
@@ -392,7 +409,12 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     // Release a picked file preview when the viewer closes.
     const localCropRef = useRef<{ file: File; url: string; dims?: { width: number; height: number; }; } | null>(null);
     localCropRef.current = localCrop;
+    const mountedRef = useRef(true);
+    const pickerBusyRef = useRef(false);
+    /** Bumped on record navigation so an in-flight picker/decode cannot land on the new record. */
+    const navEpochRef = useRef(0);
     useEffect(() => () => {
+        mountedRef.current = false;
         if (localCropRef.current) URL.revokeObjectURL(localCropRef.current.url);
     }, []);
 
@@ -407,6 +429,8 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
             if (await removeRecord(target.userId, target.rec)) {
                 forgetAvatarEvidence(target.userId, target.rec.hash);
                 showToast({ text: "Avatar deleted", variant: "success" });
+            } else {
+                showToast({ text: "Avatar was not deleted", variant: "default" });
             }
         } catch {
             showToast({ text: "Failed to delete avatar", variant: "critical" });
@@ -450,7 +474,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
         setCropTarget(target);
     };
 
-    const showLocalFile = async (file: File): Promise<void> => {
+    const showLocalFile = async (file: File, expectedEpoch = navEpochRef.current): Promise<void> => {
         setCropTarget(null);
         const url = URL.createObjectURL(file);
         let dims: { width: number; height: number; } | undefined;
@@ -463,36 +487,50 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
             });
             if (img.naturalWidth && img.naturalHeight) dims = { width: img.naturalWidth, height: img.naturalHeight };
         } catch { }
+        if (!mountedRef.current || navEpochRef.current !== expectedEpoch) {
+            // The viewer closed or moved to another record while the picker/decode was in flight.
+            URL.revokeObjectURL(url);
+            return;
+        }
         setLocalCrop(prev => {
             if (prev) URL.revokeObjectURL(prev.url);
             return { file, url, dims };
         });
         setCrop({ x: 0, y: 0, size: 1 });
+        setScale(ZOOM_MIN);
         setCropBusy(false);
     };
 
     const openLocalCrop = async (): Promise<void> => {
-        if (cropBusy) return;
+        if (cropBusy || pickerBusyRef.current) return;
+        pickerBusyRef.current = true;
+        const epoch = navEpochRef.current;
         try {
             const file = await chooseFile("image/png,image/jpeg,image/webp,image/gif");
             if (!file) return;
-            await showLocalFile(file);
+            await showLocalFile(file, epoch);
         } catch {
             showToast({ text: "Could not open the image picker", variant: "critical" });
+        } finally {
+            pickerBusyRef.current = false;
         }
     };
 
     const openClipboardCrop = async (): Promise<void> => {
-        if (cropBusy) return;
+        if (cropBusy || pickerBusyRef.current) return;
+        pickerBusyRef.current = true;
+        const epoch = navEpochRef.current;
         try {
             const file = await readClipboardImage();
             if (!file) {
                 showToast({ text: "No image in clipboard", variant: "critical" });
                 return;
             }
-            await showLocalFile(file);
+            await showLocalFile(file, epoch);
         } catch {
             showToast({ text: "Could not read the clipboard", variant: "critical" });
+        } finally {
+            pickerBusyRef.current = false;
         }
     };
 
@@ -545,6 +583,9 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
         if (!cropping) return;
         const onKeyDown = (e: KeyboardEvent): void => {
             if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                // Let the crop square/handles handle their own arrow keys.
+                const target = e.target as Element | null;
+                if (target?.closest?.(`.${cl("crop-square")}`)) return;
                 e.preventDefault();
                 e.stopImmediatePropagation();
             }
@@ -571,7 +612,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     let ownerAvatar = "";
     try {
         ownerAvatar = owner?.avatar
-            ? `https://cdn.discordapp.com/avatars/${userId}/${owner.avatar}.${owner.avatar.toLowerCase().startsWith("a_") ? "gif" : "png"}?size=40`
+            ? `https://cdn.discordapp.com/avatars/${userId}/${owner.avatar}.${owner.avatar.toLowerCase().startsWith("a_") ? "gif" : "png"}?size=64`
             : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(userId) >> 22n) % 6n)}.png`;
     } catch {
         ownerAvatar = "https://cdn.discordapp.com/embed/avatars/0.png";
@@ -595,7 +636,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
         onDownload: handleDownload,
         onCopyImage: handleCopyImage,
         onCopy: handleCopy,
-        onDelete: () => setDeleteTarget({ userId, rec }),
+        onDelete: () => openDeleteConfirm({ userId, rec }),
     };
 
     const openSetMenu = (e: React.MouseEvent<HTMLButtonElement>): void => {
@@ -635,7 +676,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
         automaticTrackingLabel: isSelf
             ? settings.store.trackSelf ? "Tracked automatically (you)" : "Self tracking disabled in settings"
             : autoTrackedFriend ? "Tracked automatically (friend)" : undefined,
-        onClear: () => setConfirmClear(true),
+        onClear: () => openClearConfirm(),
     };
 
     return (
@@ -643,7 +684,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
             className={cl("lightbox-backdrop", confirming && "confirming")}
             onMouseDown={() => keySinkRef.current?.focus()}
             onClick={e => {
-                if (cropping) return;
+                if (cropping || confirming) return;
                 if (e.target === e.currentTarget) {
                     onClose();
                     return;
@@ -653,7 +694,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
                 if (nav) go(nav.dataset.nav === "prev" ? -1 : 1);
             }}
             onTouchStart={e => {
-                if (cropping) {
+                if (cropping || confirming) {
                     touchX.current = null;
                     return;
                 }
@@ -670,7 +711,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
             onTouchEnd={e => {
                 const start = touchX.current;
                 touchX.current = null;
-                if (start == null) return;
+                if (start == null || confirming) return;
                 const dx = (e.changedTouches[0]?.clientX ?? start) - start;
                 if (Math.abs(dx) > SWIPE_THRESHOLD) go(dx < 0 ? 1 : -1);
             }}
@@ -710,7 +751,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
             </div>
 
             <div className={cl("lb-stage", recCount > 1 && "has-nav")}>
-                {recCount > 1 && !cropping && <NavButton dir="left" onClick={() => go(-1)} />}
+                {recCount > 1 && !cropping && !confirming && <NavButton dir="left" onClick={() => go(-1)} />}
 
                 {localCrop ? (
                     <div className={cl("lb-frame")}>
@@ -742,7 +783,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
                     />
                 )}
 
-                {recCount > 1 && !cropping && <NavButton dir="right" onClick={() => go(1)} />}
+                {recCount > 1 && !cropping && !confirming && <NavButton dir="right" onClick={() => go(1)} />}
             </div>
 
             {cropping ? (
@@ -766,7 +807,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
                     onSet={openSetMenu}
                     onDownload={handleDownload}
                     onCopy={handleCopy}
-                    onDelete={() => setDeleteTarget({ userId, rec })}
+                    onDelete={() => openDeleteConfirm({ userId, rec })}
                     onMoreClick={e => openGearMenu(e, gearMenuDeps)}
                     onMoreContextMenu={e => openGearMenu(e, gearMenuDeps)}
                 />

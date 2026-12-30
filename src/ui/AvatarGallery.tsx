@@ -7,7 +7,7 @@
 import { useSettings } from "@api/Settings";
 import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
-import { Alerts, moment, showToast, useEffect, useMemo, useReducer, useRef, UserStore, useState } from "@webpack/common";
+import { moment, showToast, useEffect, useMemo, useReducer, useRef, UserStore, useState } from "@webpack/common";
 
 import { AvatarRecord, cachedBlobBytes, cachedBlobCount, history, removeRecords, subscribeBlobCache, useHistoryRevision } from "../store";
 import { forgetAvatarEvidence } from "../tracking";
@@ -56,7 +56,7 @@ function galleryEntries(): GalleryEntry[] {
     return entries.sort((a, b) => b.rec.timestamp - a.rec.timestamp);
 }
 
-function GalleryThumb({ userId, rec }: { userId: string; rec: AvatarRecord; }) {
+function GalleryThumbImage({ userId, rec }: { userId: string; rec: AvatarRecord; }) {
     const { src, onLoad, onError } = useAvatarImage(userId, rec, THUMB_SIZES, {
         loadBlob: true,
         // Browsing the gallery must not start downloading every missing copy.
@@ -73,6 +73,38 @@ function GalleryThumb({ userId, rec }: { userId: string; rec: AvatarRecord; }) {
             onLoad={onLoad}
             onError={onError}
         />
+    );
+}
+
+/** Mounts the image only once its tile nears the viewport: a lazy `<img>`
+ *  fetched long after mount would issue its CDN request outside the
+ *  `markOwnRequest` window, so the resource sweep could mistake that old
+ *  avatar for a live sighting. */
+function GalleryThumb({ userId, rec }: { userId: string; rec: AvatarRecord; }) {
+    const holderRef = useRef<HTMLSpanElement | null>(null);
+    const [visible, setVisible] = useState(false);
+
+    useEffect(() => {
+        if (visible) return;
+        const el = holderRef.current;
+        if (!el || typeof IntersectionObserver === "undefined") {
+            setVisible(true);
+            return;
+        }
+        const io = new IntersectionObserver(entries => {
+            if (entries.some(entry => entry.isIntersecting)) {
+                setVisible(true);
+                io.disconnect();
+            }
+        }, { rootMargin: "200px" });
+        io.observe(el);
+        return () => io.disconnect();
+    }, [visible]);
+
+    return (
+        <span ref={holderRef} className={cl("gallery-thumb-wrap")}>
+            {visible ? <GalleryThumbImage userId={userId} rec={rec} /> : null}
+        </span>
     );
 }
 
@@ -162,6 +194,7 @@ function GalleryContent({
     const selectedEntries = entries.filter(entry => selected.has(entry.key));
     const allSelected = entries.length > 0 && selectedEntries.length === entries.length;
     const [page, setPage] = useState(0);
+    const [confirmDelete, setConfirmDelete] = useState(false);
     const pageCount = Math.max(1, Math.ceil(entries.length / GALLERY_PAGE_SIZE));
     const safePage = Math.max(0, Math.min(page, pageCount - 1));
     useEffect(() => {
@@ -180,9 +213,10 @@ function GalleryContent({
     const deleteSelected = async (): Promise<void> => {
         const targets = entries.filter(entry => selected.has(entry.key));
         if (!targets.length) return;
-        updateGallerySelection(new Set());
+        setConfirmDelete(false);
         try {
             const deleted = await removeRecords(targets);
+            if (deleted) updateGallerySelection(new Set());
             for (const { userId, rec } of targets) forgetAvatarEvidence(userId, rec.hash);
             const failed = targets.length - deleted;
             if (deleted) showToast({ text: `Deleted ${deleted} avatar${deleted === 1 ? "" : "s"}`, variant: "success" });
@@ -196,14 +230,7 @@ function GalleryContent({
     const confirmDeleteSelected = (): void => {
         const count = selectedEntries.length;
         if (!count) return;
-        Alerts.show({
-            title: "Delete selected avatars?",
-            body: `Delete ${count} avatar record${count === 1 ? "" : "s"} and their local copies? This cannot be undone.`,
-            confirmText: "Delete",
-            confirmColor: "danger",
-            cancelText: "Cancel",
-            onConfirm: () => void deleteSelected(),
-        });
+        setConfirmDelete(true);
     };
 
     const downloadSelected = async (): Promise<void> => {
@@ -349,6 +376,28 @@ function GalleryContent({
                     Delete selected ({selectedEntries.length})
                 </button>
             </div>
+
+            {confirmDelete && (
+                <div className={cl("gallery-confirm")}>
+                    <span className={cl("gallery-confirm-text")}>
+                        Delete {selectedEntries.length} avatar record{selectedEntries.length === 1 ? "" : "s"} and local copies? This cannot be undone.
+                    </span>
+                    <button
+                        type="button"
+                        className={cl("gallery-btn")}
+                        onClick={() => setConfirmDelete(false)}
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        type="button"
+                        className={cl("gallery-btn", "gallery-btn-danger")}
+                        onClick={() => void deleteSelected()}
+                    >
+                        Delete
+                    </button>
+                </div>
+            )}
         </div>
     );
 }
@@ -363,16 +412,71 @@ export function closeAvatarGalleryModal(): void {
 
 export function openAvatarGalleryModal(): void {
     closeAvatarGalleryModal();
-    activeGallery = mountOverlay(close => <AvatarGalleryModal onClose={close} />);
+    let handle: OverlayHandle | null = null;
+    handle = mountOverlay(close => (
+        <AvatarGalleryModal
+            onClose={() => {
+                if (handle && activeGallery === handle) activeGallery = null;
+                close();
+            }}
+        />
+    ));
+    activeGallery = handle;
 }
 
 function AvatarGalleryModal({ onClose }: { onClose(): void; }) {
     const closeRef = useRef(onClose);
     closeRef.current = onClose;
+    const windowRef = useRef<HTMLDivElement | null>(null);
     useEffect(() => pushEscapeHandler(() => {
         closeRef.current();
         return true;
     }), []);
+
+    // Dialog semantics for the overlay: focus moves into the window, Tab stays
+    // inside it, and closing returns focus to whatever opened it.
+    useEffect(() => {
+        const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const win = windowRef.current;
+        const focusables = (): HTMLElement[] => {
+            if (!win) return [];
+            return Array.from(win.querySelectorAll<HTMLElement>(
+                'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )).filter(el => el.offsetParent !== null);
+        };
+        win?.focus();
+        const onKeyDown = (e: KeyboardEvent): void => {
+            if (e.key !== "Tab") return;
+            const list = focusables();
+            if (!list.length) {
+                e.preventDefault();
+                win?.focus();
+                return;
+            }
+            const first = list[0];
+            const last = list[list.length - 1];
+            const active = document.activeElement as HTMLElement | null;
+            const outside = !win || !active || active === win || !win.contains(active);
+            if (e.shiftKey) {
+                if (active === first || outside) {
+                    e.preventDefault();
+                    last.focus();
+                }
+            } else if (active === last || outside) {
+                e.preventDefault();
+                first.focus();
+            }
+        };
+        document.addEventListener("keydown", onKeyDown);
+        return () => {
+            document.removeEventListener("keydown", onKeyDown);
+            if (previous?.isConnected) {
+                try {
+                    previous.focus({ preventScroll: true });
+                } catch { }
+            }
+        };
+    }, []);
 
     return (
         <div
@@ -381,7 +485,14 @@ function AvatarGalleryModal({ onClose }: { onClose(): void; }) {
                 if (e.target === e.currentTarget) onClose();
             }}
         >
-            <div className={cl("gallery-window")}>
+            <div
+                ref={windowRef}
+                className={cl("gallery-window")}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Avatar gallery"
+                tabIndex={-1}
+            >
                 <GalleryContent modal viewable onClose={onClose} />
             </div>
         </div>

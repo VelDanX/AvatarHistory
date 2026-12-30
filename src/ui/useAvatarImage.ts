@@ -321,8 +321,15 @@ export function useAvatarImage(
                     return;
                 }
                 if (url) {
-                    leasedRef.current = true;
-                    leasedRecRef.current = rec;
+                    if (loadedRef.current) {
+                        // The CDN image already rendered while the lookup was in
+                        // flight; release the lease this lookup acquired so the
+                        // LRU can evict the URL instead of pinning it until unmount.
+                        releaseBlobObjectUrl(userId, rec);
+                    } else {
+                        leasedRef.current = true;
+                        leasedRecRef.current = rec;
+                    }
                 }
                 blob = url ?? null;
                 settle();

@@ -84,7 +84,7 @@ export default definePlugin({
     authors: [{ name: "VelDanX", id: 1348551557355933759n }],
     version: "0.0.7",
     settings,
-    dependencies: ["ProfileCollectionsAPI", "Settings"],
+    dependencies: ["ProfileCollectionsAPI", "ProfileSectionsAPI", "Settings"],
 
     // The profile collection slot covers user popouts, the account popover and
     // the DM sidebar; AvatarHistory therefore registers only here to avoid a
@@ -94,6 +94,16 @@ export default definePlugin({
         render: (props: { user?: User; currentUser?: User; isSideBar?: boolean; }) => {
             const id = props.user?.id ?? props.currentUser?.id;
             return id ? <AvatarHistoryProfileSection userId={id} /> : null;
+        },
+    },
+    // The full profile modal (Discord's newer `.MODAL_V2` layout) renders
+    // ProfileSectionsAPI slots, not profile collections; the sidebar is left
+    // to the collection above so the card is not shown twice there.
+    renderProfileSection: {
+        priority: 0,
+        render: (props: { userId: string; isSideBar: boolean; }) => {
+            if (!props.userId || props.isSideBar) return null;
+            return <AvatarHistoryProfileSection userId={props.userId} />;
         },
     },
 
