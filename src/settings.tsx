@@ -53,6 +53,12 @@ export function setTrackSelfListener(listener: ((on: boolean) => void) | null): 
     trackSelfListener = listener;
 }
 
+let trackFriendsListener: ((on: boolean) => void) | null = null;
+
+export function setTrackFriendsListener(listener: ((on: boolean) => void) | null): void {
+    trackFriendsListener = listener;
+}
+
 export const settings = definePluginSettings({
     trackedOverview: {
         type: OptionType.COMPONENT,
@@ -125,6 +131,7 @@ export const settings = definePluginSettings({
         description: "Automatically track avatar changes of all your friends",
         onChange(value) {
             log.info(`Setting trackFriends → ${value ? "on" : "off"}`);
+            trackFriendsListener?.(value);
             pollSettingsChanged();
         },
     },

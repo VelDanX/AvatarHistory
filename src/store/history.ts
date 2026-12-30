@@ -346,7 +346,13 @@ export function getHistoryRevision(): number {
 
 export function notifyListeners(): void {
     historyRevision++;
-    for (const listener of listeners) listener();
+    for (const listener of [...listeners]) {
+        try {
+            listener();
+        } catch (e) {
+            log.warn("Avatar history listener failed", e);
+        }
+    }
 }
 
 export function subscribeHistory(listener: () => void): () => void {
@@ -366,7 +372,13 @@ export function useHistoryRevision(): number {
 const trackedListeners = new Set<() => void>();
 
 function notifyTrackedListeners(): void {
-    for (const listener of trackedListeners) listener();
+    for (const listener of [...trackedListeners]) {
+        try {
+            listener();
+        } catch (e) {
+            log.warn("Avatar history tracked listener failed", e);
+        }
+    }
 }
 
 export function subscribeTracked(listener: () => void): () => void {
@@ -405,7 +417,9 @@ export async function recordAvatarSeen(userId: string, rec: AvatarRecord): Promi
         }
         return;
     }
-    const records = [...recs, rec].sort((a, b) => b.timestamp - a.timestamp);
+    const records = rec.timestamp > (recs[0]?.timestamp ?? -Infinity)
+        ? [rec, ...recs]
+        : [...recs, rec].sort((a, b) => b.timestamp - a.timestamp);
     history[userId] = { records, lastSeenAt: entry?.lastSeenAt ?? 0 };
     markHistoryDirty();
     notifyListeners();

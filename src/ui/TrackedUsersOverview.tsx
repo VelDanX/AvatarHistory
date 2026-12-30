@@ -59,7 +59,7 @@ export function TrackedUsersOverview() {
     if (self && settings.store.trackSelf) ids.push(self.id);
 
     const entries = [...new Set(ids)].map(id => {
-        const user = UserStore.getUser(id);
+        const user = UserStore.getUser(id) ?? (self?.id === id ? self : undefined);
         const source = self && id === self.id
             ? "self"
             : settings.store.trackFriends && RelationshipStore.isFriend(id)

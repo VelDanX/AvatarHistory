@@ -9,17 +9,19 @@ import { User } from "@vencord/discord-types";
 import { Constants, RelationshipStore, RestAPI, showToast, UserStore } from "@webpack/common";
 
 import { avatarFormatsFor, buildAvatarUrlFallbacks } from "./cdnUrl";
-import { AVATAR_ATTEMPT_LIMIT, AVATAR_ATTEMPT_TTL_MS, CDN_RETRY_DELAY_MS, DEFAULT_POLL_INTERVAL_SECONDS, GAP_FILL_STAGGER_MS, MAX_POLL_INTERVAL_MS, MIN_POLL_INTERVAL_MS } from "./config";
+import { AVATAR_ATTEMPT_LIMIT, AVATAR_ATTEMPT_TTL_MS, BLOB_FETCH_TIMEOUT_MS, CDN_RETRY_DELAY_MS, DEFAULT_POLL_INTERVAL_SECONDS, GAP_FILL_STAGGER_MS, MAX_POLL_INTERVAL_MS, MIN_POLL_INTERVAL_MS } from "./config";
 import { autoPollIntervalMs, sweepTargetIds } from "./poll";
-import { setPollSettingsListener, settings,setTrackSelfListener } from "./settings";
+import { setPollSettingsListener, settings, setTrackFriendsListener, setTrackSelfListener } from "./settings";
 import {
+    type AvatarRecord,
     buildAvatarRecord,
     fetchAvatarBlob,
     getHistory,
-    migrateBlobHash,
     getStoreGeneration,
     getTrackedUsers,
+    isStoreHydrated,
     isTracked,
+    migrateBlobHash,
     recordAvatarSeen,
     resetAllHistory,
     sameHash,
@@ -30,9 +32,9 @@ import {
 } from "./store";
 import { BackgroundSync } from "./sync/bgSync";
 import { checkCdnFormat, purgeInvalidRecords } from "./sync/cdn";
+import { markOwnRequest } from "./sync/ownRequests";
 import { pullRecentFromServer } from "./sync/recentSync";
 import { clearSeenAvatars } from "./sync/sniffer";
-import type { AvatarRecord } from "./store";
 
 const log = new Logger("AvatarHistory");
 
@@ -142,12 +144,21 @@ async function fetchAvatarBytesForCompare(
         .filter((format, index, all) => all.indexOf(format) === index);
     for (const format of formats) {
         for (const url of buildAvatarUrlFallbacks(userId, hash, format, avatarId, [256])) {
+            // A comparison request is still a plugin request: without this the
+            // resource sweep would read it as the user's live avatar.
+            markOwnRequest(url);
+            const control = new AbortController();
+            const timer = setTimeout(() => control.abort(), BLOB_FETCH_TIMEOUT_MS);
             try {
-                const res = await fetch(url, { credentials: "omit" });
+                const res = await fetch(url, { credentials: "omit", signal: control.signal });
                 if (!res.ok) continue;
                 const bytes = new Uint8Array(await res.arrayBuffer());
                 if (bytes.length) return bytes;
-            } catch { }
+            } catch {
+                // try the next candidate
+            } finally {
+                clearTimeout(timer);
+            }
         }
     }
     return null;
@@ -284,7 +295,29 @@ async function getSweepIds(): Promise<string[]> {
     return sweepTargetIds(settings.store.trackFriends).filter(delayedUserIds());
 }
 
+let gapFillRunning = false;
+let gapFillAgain = false;
+
 export async function fillHistoryGaps(): Promise<void> {
+    if (gapFillRunning) {
+        gapFillAgain = true;
+        return;
+    }
+    gapFillRunning = true;
+    try {
+        // A trackFriends toggle can land while the startup pass is still walking
+        // a different target set; run another pass afterwards instead of joining
+        // the stale one.
+        do {
+            gapFillAgain = false;
+            await runGapFill();
+        } while (gapFillAgain);
+    } finally {
+        gapFillRunning = false;
+    }
+}
+
+async function runGapFill(): Promise<void> {
     const generation = getStoreGeneration();
     const self = UserStore.getCurrentUser();
     const ids = new Set(await getTrackedUsers());
@@ -304,7 +337,8 @@ export async function fillHistoryGaps(): Promise<void> {
         }
         // Skipping the call (and the stagger) keeps startup free: 300ms per
         // already-known user is ~90s of no-op work on a 300-friend list.
-        if (getHistory(id)[0]?.hash && sameHash(getHistory(id)[0].hash, user.avatar)) {
+        const newest = getHistory(id)[0];
+        if (newest?.hash && sameHash(newest.hash, user.avatar)) {
             setLastSeen(id);
             continue;
         }
@@ -470,11 +504,15 @@ export function startBackgroundSync(ready: Promise<boolean>): void {
         resolvePollIntervalMs,
     );
     setPollSettingsListener(() => backgroundSync?.reschedule());
+    setTrackFriendsListener(on => {
+        if (!on || !isStoreHydrated()) return;
+        void fillHistoryGaps().catch(e => log.warn("Enabling trackFriends: gap fill failed", e));
+    });
     setTrackSelfListener(on => {
         const self = UserStore.getCurrentUser();
         if (!self) return;
         if (on) {
-            if (self.avatar) {
+            if (self.avatar && isStoreHydrated()) {
                 void recordUserAvatar(self).catch(e =>
                     log.warn("Enabling trackSelf: failed to record own avatar", e));
             }
@@ -490,6 +528,7 @@ export function startBackgroundSync(ready: Promise<boolean>): void {
 export function stopBackgroundSync(): void {
     setPollSettingsListener(null);
     setTrackSelfListener(null);
+    setTrackFriendsListener(null);
     backgroundSync?.stop();
     backgroundSync = null;
 }

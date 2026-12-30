@@ -52,7 +52,8 @@ const SOURCES = {
     USER_UPDATE: (payload: any) => [payload?.user ?? payload],
     GUILD_MEMBER_UPDATE: (payload: any) => [payload?.user],
     MESSAGE_CREATE: (payload: any) => [payload?.author],
-    PRESENCE_UPDATES: (payload: any) => payload?.updates?.map((update: any) => update?.user) ?? [],
+    PRESENCE_UPDATES: (payload: any) =>
+        Array.isArray(payload?.updates) ? payload.updates.map((update: any) => update?.user) : [],
 } satisfies Record<string, (payload: any) => Array<Partial<User> | undefined>>;
 
 let unsubscribeAll: Array<() => void> | null = null;

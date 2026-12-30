@@ -89,34 +89,31 @@ function objectUrlCacheLimit(): number {
  *  reading every multi-MB blob just to show or enforce the budget. Memoized on
  *  the history revision: the cache write path calls this per stored blob, and
  *  recomputing the whole history on every write was O(n²) for a cold cache. */
-let cachedBytesRevision = -1;
+let cachedStatsRevision = -1;
 let cachedBytesValue = 0;
-export function cachedBlobBytes(): number {
-    const revision = getHistoryRevision();
-    if (revision === cachedBytesRevision) return cachedBytesValue;
-    let total = 0;
+let cachedCountValue = 0;
+function refreshBlobStats(revision: number): void {
+    if (revision === cachedStatsRevision) return;
+    let bytes = 0;
+    let count = 0;
     for (const entry of Object.values(history)) {
         for (const rec of entry.records) {
-            if (rec.hasBlob && rec.size > 0) total += rec.size;
+            if (!rec.hasBlob) continue;
+            count++;
+            if (rec.size > 0) bytes += rec.size;
         }
     }
-    cachedBytesRevision = revision;
-    cachedBytesValue = total;
-    return total;
+    cachedStatsRevision = revision;
+    cachedBytesValue = bytes;
+    cachedCountValue = count;
 }
-
-let cachedCountRevision = -1;
-let cachedCountValue = 0;
+export function cachedBlobBytes(): number {
+    refreshBlobStats(getHistoryRevision());
+    return cachedBytesValue;
+}
 export function cachedBlobCount(): number {
-    const revision = getHistoryRevision();
-    if (revision === cachedCountRevision) return cachedCountValue;
-    let total = 0;
-    for (const entry of Object.values(history)) {
-        for (const rec of entry.records) if (rec.hasBlob) total++;
-    }
-    cachedCountRevision = revision;
-    cachedCountValue = total;
-    return total;
+    refreshBlobStats(getHistoryRevision());
+    return cachedCountValue;
 }
 
 // A tiny FIFO semaphore: rail/profile opens can request dozens of copies at
@@ -436,7 +433,13 @@ function notifyCacheListeners(): void {
     if (cacheNotifyTimer != null) return;
     cacheNotifyTimer = setTimeout(() => {
         cacheNotifyTimer = null;
-        for (const listener of cacheListeners) listener();
+        for (const listener of [...cacheListeners]) {
+            try {
+                listener();
+            } catch (e) {
+                log.warn("Avatar history cache listener failed", e);
+            }
+        }
     }, 16);
 }
 
@@ -512,6 +515,10 @@ export function revokeBlobObjectUrl(userId: string, rec: AvatarRecord): void {
 }
 
 export function clearBlobUrls(): void {
+    if (cacheNotifyTimer != null) {
+        clearTimeout(cacheNotifyTimer);
+        cacheNotifyTimer = null;
+    }
     for (const key of pendingBlobObjectUrls.keys()) revokedBlobObjectUrls.add(key);
     for (const entry of blobObjectUrls.values()) URL.revokeObjectURL(entry.url);
     const hadEntries = blobObjectUrls.size > 0;
@@ -593,9 +600,14 @@ export async function pickedImageToDataUrl(file: File, crop?: AvatarCropRect): P
     if (normalized && !(normalized.x === 0 && normalized.y === 0 && normalized.size === 1)) {
         return blobToCroppedPngDataUrl(file, normalized);
     }
-    const type = file.type.toLowerCase();
-    if (type === "image/webp") return blobToPngDataUrl(file);
-    return blobToDataUrl(file);
+    const type = file.type.toLowerCase().split(";")[0].trim();
+    // Discord accepts PNG, GIF and JPEG avatars. Anything else the picker or
+    // the clipboard can hand us (WebP, BMP, SVG…) is converted to PNG instead
+    // of being uploaded with a MIME type Discord rejects.
+    if (type === "image/png" || type === "image/gif" || type === "image/jpeg" || type === "image/jpg") {
+        return blobToDataUrl(file);
+    }
+    return blobToPngDataUrl(file);
 }
 
 export async function avatarToDataUrl(userId: string, rec: AvatarRecord, crop?: AvatarCropRect, priority = false): Promise<string | null> {
@@ -635,6 +647,10 @@ function blobToCroppedPngDataUrl(blob: Blob, crop: AvatarCropRect): Promise<stri
             resolve(result);
         }
         img.onload = () => {
+            if (!img.naturalWidth || !img.naturalHeight) {
+                finish(null);
+                return;
+            }
             const sw = Math.max(1, Math.round(img.naturalWidth * crop.size));
             const sh = Math.max(1, Math.round(img.naturalHeight * crop.size));
             const sx = Math.round(img.naturalWidth * crop.x);
@@ -676,6 +692,10 @@ function blobToPngDataUrl(blob: Blob): Promise<string | null> {
             resolve(result);
         }
         img.onload = () => {
+            if (!img.naturalWidth || !img.naturalHeight) {
+                finish(null);
+                return;
+            }
             const canvas = document.createElement("canvas");
             canvas.width = img.naturalWidth;
             canvas.height = img.naturalHeight;

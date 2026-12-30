@@ -8,10 +8,9 @@ import { isSettingHidden } from "@api/PluginManager";
 import { useSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { OptionComponentMap } from "@components/settings/tabs/plugins/components";
-import { classNameFactory } from "@utils/css";
 import { debounce } from "@shared/debounce";
+import { classNameFactory } from "@utils/css";
 import { OptionType } from "@utils/types";
-
 import { React } from "@webpack/common";
 
 import { settings } from "../settings";

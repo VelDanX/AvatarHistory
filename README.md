@@ -33,7 +33,7 @@ Equicord userplugin that passively records avatar changes and lets you browse th
 
 ![Context menu](docs/screenshots/context-menu.png)
 
-**Profile section** — the user profile modal shows an "Avatar history" section and a preview of the last 4 avatars, each with its date as a tooltip. Every thumbnail is clickable and opens the gallery on that very avatar; the header opens it on the current one and carries the counter — "1 change" or "N changes". The newest preview is badged "Current", because history is stored newest first:
+**Profile section** — the user profile modal shows an "Avatar history" section and a preview of the last 4 avatars, each with its date as a tooltip. Every thumbnail is clickable and opens the gallery on that very avatar; the header opens it on the current one and carries the counter — "1 change" or "N changes". The newest preview is announced as the current avatar in its accessible name, because history is stored newest first:
 
 ![Profile section](docs/screenshots/profile-section.png)
 
@@ -41,7 +41,7 @@ Equicord userplugin that passively records avatar changes and lets you browse th
 
 ![Lightbox](docs/screenshots/lightbox.png)
 
-**Image menu** — right-click the avatar inside the viewer for "Set as avatar", "Download", "Copy URL" and "Delete":
+**Image menu** — right-click the avatar inside the viewer for "Set as avatar", "Choose image from computer…", "Paste image from clipboard", "Download", "Copy image", "Copy URL" and "Delete":
 
 ![Image menu](docs/screenshots/image-menu.png)
 
@@ -61,7 +61,7 @@ Equicord userplugin that passively records avatar changes and lets you browse th
 | Setting | Default | Description |
 | ------- | ------- | ----------- |
 | hideSettingsTab | ✘ | Hide the separate AvatarHistory tab in Equicord settings. All settings stay reachable from the plugin card in Plugins |
-| downloadResolution | All | Resolution used when downloading avatars (lightbox and gallery): All (original), 1024×1024, 512×512, 256×256, 128×128 or 64×64. Fixed sizes downscale the local copy when available and otherwise request the matching Discord CDN size |
+| downloadResolution | All | Resolution used when downloading avatars (lightbox and gallery): All (original), 1024×1024, 512×512, 256×256, 128×128 or 64×64. A fixed size uses the local copy when it already covers that size and otherwise requests the matching Discord CDN size |
 | trackedOverview | — | Live overview of tracked users: count, list with source badges, copyable user IDs, per-user remove buttons |
 | transfer | — | **Export all history (JSON)** and **Import (JSON)**: the whole history of every tracked user, one file. Local image copies are embedded on export and restored on import (only embedded `data:image/*` payloads, bounded file/record counts). Also shows history/copy/object-URL usage against the configured limits |
 | cacheBudgetMegabytes | 512 | Total storage budget for local avatar copies, in MB (32–4096). When reached, new copies are skipped; existing copies and all history records stay |
@@ -123,7 +123,7 @@ All data stays local (IndexedDB via Equicord's DataStore). Nothing is synced to 
 
 Older stores are migrated on first start (the flat record map and the intermediate `{version, users}` shape are both accepted), then rewritten once in the current format.
 
-JSON import accepts only embedded `data:image/{png,gif,webp}` payloads and ignores unknown fields, future timestamps and unsafe avatar IDs. Limits: 256 MB file, 100,000 records and 10,000 users; arbitrary URLs are never fetched.
+JSON import accepts only embedded `data:image/{png,gif,webp}` payloads and ignores unknown fields, future timestamps and unsafe avatar IDs. Limits: 1 GB file, 100,000 records and 10,000 users; arbitrary URLs are never fetched.
 
 ## License
 
@@ -219,7 +219,7 @@ refactor cannot break the rest of the plugin.
 
 ![Контекстное меню](docs/screenshots/context-menu.png)
 
-**Секция в профиле** — в модалке профиля отображается секция «Avatar history» и превью последних 4 аватаров, у каждого в подсказке дата. Кликабельна каждая миниатюра — она открывает галерею на своём аватаре; шапка открывает её на текущем аватаре и несёт счётчик — «1 change» или «N changes». Новейшее превью помечено бейджем «Current», потому что история хранится от новых к старым:
+**Секция в профиле** — в модалке профиля отображается секция «Avatar history» и превью последних 4 аватаров, у каждого в подсказке дата. Кликабельна каждая миниатюра — она открывает галерею на своём аватаре; шапка открывает её на текущем аватаре и несёт счётчик — «1 change» или «N changes». Новейшее превью помечается как текущий аватар в своём accessible name, потому что история хранится от новых к старым:
 
 ![Секция в профиле](docs/screenshots/profile-section.png)
 
@@ -227,7 +227,7 @@ refactor cannot break the rest of the plugin.
 
 ![Лайтбокс](docs/screenshots/lightbox.png)
 
-**Меню картинки** — ПКМ по аватару внутри просмотрщика: «Set as avatar», «Download», «Copy URL» и «Delete»:
+**Меню картинки** — ПКМ по аватару внутри просмотрщика: «Set as avatar», «Choose image from computer…», «Paste image from clipboard», «Download», «Copy image», «Copy URL» и «Delete»:
 
 ![Меню картинки](docs/screenshots/image-menu.png)
 
@@ -247,7 +247,7 @@ refactor cannot break the rest of the plugin.
 | Настройка | По умолчанию | Описание |
 | --------- | ------------ | -------- |
 | hideSettingsTab | ✘ | Скрыть отдельную вкладку AvatarHistory в настройках. Все настройки остаются в карточке плагина в Plugins |
-| downloadResolution | All | Разрешение при сохранении аватаров (лайтбокс и галерея): All (оригинал), 1024×1024, 512×512, 256×256, 128×128 или 64×64. Фиксированный размер уменьшает локальную копию, если она есть, иначе запрашивает соответствующий размер у CDN Discord |
+| downloadResolution | All | Разрешение при сохранении аватаров (лайтбокс и галерея): All (оригинал), 1024×1024, 512×512, 256×256, 128×128 или 64×64. Фиксированный размер использует локальную копию, если она уже не меньше нужного размера, иначе запрашивает соответствующий размер у CDN Discord |
 | trackedOverview | — | Живой обзор отслеживаемых: количество, список с бейджами источника, копируемые UserID, кнопки удаления каждого пользователя |
 | transfer | — | **Export all history (JSON)** и **Import (JSON)**: вся история всех отслеживаемых, одним файлом. Локальные копии картинок встраиваются при экспорте и восстанавливаются при импорте (только встроенные `data:image/*`, с ограничениями размера файла и числа записей). Также показывает записи, копии и object URL относительно настроенных лимитов |
 | cacheBudgetMegabytes | 512 | Общий бюджет хранения локальных копий аватаров, МБ (32–4096). При достижении новые копии не сохраняются; существующие копии и все записи истории остаются |
@@ -309,7 +309,7 @@ git clone https://codeberg.org/VelDanX/AvatarHistory src/userplugins/avatarHisto
 
 Старые хранилища мигрируются при первом запуске (принимаются и плоская карта записей, и промежуточная форма `{version, users}`), после чего один раз переписываются в актуальном формате.
 
-Импорт JSON принимает только встроенные `data:image/{png,gif,webp}`, игнорирует неизвестные поля, будущие timestamp и небезопасные avatar ID. Лимиты: файл 256 МБ, 100 000 записей и 10 000 пользователей; произвольные URL никогда не загружаются.
+Импорт JSON принимает только встроенные `data:image/{png,gif,webp}`, игнорирует неизвестные поля, будущие timestamp и небезопасные avatar ID. Лимиты: файл 1 ГБ, 100 000 записей и 10 000 пользователей; произвольные URL никогда не загружаются.
 
 ## Лицензия
 

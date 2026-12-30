@@ -235,6 +235,10 @@ export async function parseImport(data: string, onProgress?: (done: number, tota
             await delMany(importedBlobKeys).catch(err =>
                 log.warn("Rolling back imported avatar blobs failed", err));
         }
+        // A coalesced flush may already have written part of the import to
+        // disk; persist the restored snapshot so a restart does not resurrect it.
+        await persistHistory().catch(err =>
+            log.warn("Rolling back avatar history import failed to persist", err));
         throw e;
     }
 }

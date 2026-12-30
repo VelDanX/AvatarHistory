@@ -15,6 +15,7 @@ import {
     showToast,
     useCallback,
     useEffect,
+    useLayoutEffect,
     useRef,
     UserStore,
     useState
@@ -29,18 +30,19 @@ import {
     setTracked,
     useTrackedUsers
 } from "../../store";
+import { markOwnRequest } from "../../sync/ownRequests";
 import { forgetAvatarEvidence } from "../../tracking";
+import { readClipboardImage } from "../imageClipboard";
+import { mountOverlay, OverlayHandle, pushEscapeHandler } from "../overlay";
 import { recordCdnSize, STAGE_SIZES, useAvatarImage } from "../useAvatarImage";
 import { applyAvatar, applyPickedAvatar, copyAvatarImage, downloadAvatar, rememberCurrentAvatar } from "./actions";
 import { AvatarCropSquare, CropRect } from "./AvatarCrop";
-import { readClipboardImage } from "../imageClipboard";
 import { AvatarRail } from "./AvatarRail";
 import { ConfirmBar } from "./ConfirmBar";
 import { openGearMenu } from "./gearMenu";
 import { openImageContextMenu } from "./imageMenu";
 import { LightboxToolbar } from "./LightboxToolbar";
-import { LightboxItem, LightboxSource, lightboxItemKey, useLightboxState } from "./useLightboxState";
-import { mountOverlay, OverlayHandle, pushEscapeHandler } from "../overlay";
+import { LightboxItem, LightboxSource, useLightboxState } from "./useLightboxState";
 
 const cl = classNameFactory("vc-avh-");
 const SWIPE_THRESHOLD = 48;
@@ -169,6 +171,9 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange, 
     const [view, setView] = useState(viewRef.current);
     const [panning, setPanning] = useState(false);
     const drag = useRef<{ x: number; y: number; panX: number; panY: number; } | null>(null);
+    /** Last moment a pan actually moved the image, so the drag's pointerup
+     *  cannot double as the first click of a double-click zoom reset. */
+    const lastPanAtRef = useRef(0);
 
     useEffect(() => {
         onSourceChange(rec.hash, src);
@@ -239,6 +244,7 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange, 
 
     const onDoubleClick = (e: React.MouseEvent<HTMLImageElement>): void => {
         if (cropActive) return;
+        if (Date.now() - lastPanAtRef.current < 350) return;
         if (zoomed) applyView({ s: ZOOM_MIN, x: 0, y: 0 });
         else zoomAt(ZOOM_CLICK, e.clientX, e.clientY);
     };
@@ -254,6 +260,7 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange, 
     const onPointerMove = (e: React.PointerEvent<HTMLImageElement>): void => {
         const d = drag.current;
         if (!d) return;
+        if (Math.abs(e.clientX - d.x) > 3 || Math.abs(e.clientY - d.y) > 3) lastPanAtRef.current = Date.now();
         const lim = panLimits(e.currentTarget, viewRef.current.s);
         applyView({
             s: viewRef.current.s,
@@ -300,6 +307,15 @@ function StageImage({ userId, rec, onContextMenu, onZoomChange, onSourceChange, 
     );
 }
 
+/** Small owner avatar in the info pill. Marked as a plugin request so the
+ *  resource sweep does not count this UI preview as a live avatar sighting. */
+function OwnerAvatar({ src, className }: { src: string; className: string; }) {
+    useLayoutEffect(() => {
+        if (src.startsWith("https://cdn.discordapp.com/")) markOwnRequest(src);
+    }, [src]);
+    return <img className={className} src={src} alt="" draggable={false} />;
+}
+
 function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     source: LightboxSource;
     initialIndex: number;
@@ -309,7 +325,9 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     const escapeRef = useRef(onClose);
     escapeRef.current = onClose;
     const cropEscapeRef = useRef<(() => boolean) | null>(null);
+    const confirmEscapeRef = useRef<(() => boolean) | null>(null);
     useEffect(() => pushEscapeHandler(() => {
+        if (confirmEscapeRef.current?.()) return true;
         if (cropEscapeRef.current?.()) return true;
         // Let an open context menu consume Escape without closing the viewer.
         if (document.querySelector(".vc-avh-lb-menu")) return false;
@@ -318,7 +336,6 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     }), []);
     const {
         items,
-        item,
         rec,
         userId,
         recCount,
@@ -492,6 +509,18 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
         return true;
     };
 
+    confirmEscapeRef.current = () => {
+        if (deleteTarget) {
+            setDeleteTarget(null);
+            return true;
+        }
+        if (confirmClear) {
+            setConfirmClear(false);
+            return true;
+        }
+        return false;
+    };
+
     const confirmCrop = async (): Promise<void> => {
         if (cropBusy) return;
         const target = cropTarget;
@@ -536,16 +565,16 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     const cdnUrl = buildAvatarUrl(userId, rec.hash, rec.format, recordCdnSize(rec, STAGE_SIZES[0]), rec.avatarId);
     const off = date.utcOffset();
     const tz = `${off < 0 ? "-" : "+"}${Math.floor(Math.abs(off) / 60)}${Math.abs(off) % 60 ? `:${String(Math.abs(off) % 60).padStart(2, "0")}` : ""}`;
-    const owner = UserStore.getUser(userId) ?? UserStore.getCurrentUser();
-    const ownUser = owner?.id === userId ? owner : undefined;
-    const ownerName = ownUser?.globalName ?? ownUser?.username ?? "Unknown user";
+    const currentUser = UserStore.getCurrentUser();
+    const owner = UserStore.getUser(userId) ?? (currentUser?.id === userId ? currentUser : undefined);
+    const ownerName = owner?.globalName ?? owner?.username ?? "Unknown user";
     let ownerAvatar = "";
     try {
         ownerAvatar = owner?.avatar
-            ? `https://cdn.discordapp.com/avatars/${userId}/${owner.avatar}.${owner.avatar.startsWith("a_") ? "gif" : "png"}?size=40`
+            ? `https://cdn.discordapp.com/avatars/${userId}/${owner.avatar}.${owner.avatar.toLowerCase().startsWith("a_") ? "gif" : "png"}?size=40`
             : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(userId) >> 22n) % 6n)}.png`;
     } catch {
-        ownerAvatar = `https://cdn.discordapp.com/embed/avatars/0.png`;
+        ownerAvatar = "https://cdn.discordapp.com/embed/avatars/0.png";
     }
 
     const handleDownload = (): void => void downloadAvatar(userId, rec);
@@ -654,12 +683,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
 
             <div className={cl("lb-info")}>
                 <span className={cl("lb-owner")}>
-                    <img
-                        className={cl("lb-owner-avatar")}
-                        src={ownerAvatar}
-                        alt=""
-                        draggable={false}
-                    />
+                    <OwnerAvatar className={cl("lb-owner-avatar")} src={ownerAvatar} />
                     <span className={cl("lb-owner-name")}>{ownerName}</span>
                 </span>
                 <span className={cl("lb-sep")} aria-hidden="true" />

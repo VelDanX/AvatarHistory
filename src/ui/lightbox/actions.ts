@@ -221,7 +221,9 @@ export async function copyAvatarImage(userId: string, rec: AvatarRecord, sourceU
 }
 
 export async function rememberCurrentAvatar(userId: string): Promise<boolean> {
-    const avatar = UserStore.getUser(userId)?.avatar;
+    const me = UserStore.getCurrentUser();
+    const user = UserStore.getUser(userId) ?? (me?.id === userId ? me : undefined);
+    const avatar = user?.avatar;
     if (!avatar) return false;
     const rec = buildAvatarRecord(avatar);
     await recordAvatarSeen(userId, rec);

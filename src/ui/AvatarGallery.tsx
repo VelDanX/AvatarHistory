@@ -35,7 +35,8 @@ function formatMb(bytes: number): string {
 }
 
 function nameOf(userId: string): string {
-    const user = UserStore.getUser(userId);
+    const me = UserStore.getCurrentUser();
+    const user = UserStore.getUser(userId) ?? (me?.id === userId ? me : undefined);
     return user?.globalName ?? user?.username ?? "Unknown user";
 }
 

@@ -40,9 +40,9 @@ const liveSeen = new Map<string, string>();
 const pendingLive = new Set<string>();
 let lastResourceIndex = 0;
 
-// Remembers the last src/srcset signature per <img> so the sweep can skip images
-// whose URL did not change since the previous pass.
-let lastScannedSignature = new WeakMap<HTMLImageElement, string>();
+// Remembers the last src/srcset/style signature per element so the sweep can
+// skip elements whose sources did not change since the previous pass.
+let lastScannedSignature = new WeakMap<HTMLElement, string>();
 
 function manageSeenLimit(): void {
     if (seen.size < SEEN_LIMIT) return;
@@ -286,10 +286,16 @@ export function sweepResourceTiming(): void {
         const m = url!.match(CDN_AVATAR_RE);
         if (m) recordHashQuietly(m[1], (m[3] ?? "") + m[4], m[2]);
     };
-    for (const el of document.querySelectorAll<HTMLImageElement>("img")) {
+    for (const el of document.querySelectorAll<HTMLElement>("img, [style*='url(']")) {
         if (isOwnUiElement(el)) continue;
-        // Skip images whose src/srcset we already scanned in a previous sweep.
-        const sig = `${el.currentSrc || el.src}|${el.srcset ?? ""}`;
+        // Skip elements whose sources we already scanned in a previous sweep.
+        let sig: string;
+        if (el.tagName === "IMG") {
+            const img = el as HTMLImageElement;
+            sig = `${img.currentSrc || img.src}|${img.srcset ?? ""}`;
+        } else {
+            sig = el.getAttribute("style") ?? "";
+        }
         if (lastScannedSignature.get(el) === sig) continue;
         lastScannedSignature.set(el, sig);
         scanSources(el, scan);

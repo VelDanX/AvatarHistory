@@ -21,6 +21,7 @@ export interface OverlayHandle {
 export function mountOverlay(render: (close: () => void) => ReactElement): OverlayHandle {
     const host = document.createElement("div");
     host.className = "vc-avh-overlay-host";
+    host.setAttribute("data-avh-internal", "");
     document.body.appendChild(host);
     const root = createRoot(host);
     let closed = false;
@@ -60,6 +61,9 @@ let escapeHeld = false;
 // Escape cannot cascade through the modals stacked underneath an overlay.
 function onEscapeCapture(e: KeyboardEvent): void {
     if (e.key !== "Escape" && e.code !== "Escape") return;
+    // No overlay of ours is open: leave every Escape press to the client
+    // untouched, including its repeats.
+    if (!escapeStack.length) return;
     // A repeat means the key is still held from the press that was already
     // handled (possibly after our overlay unmounted). Swallow it whole.
     if (e.repeat || escapeHeld) {

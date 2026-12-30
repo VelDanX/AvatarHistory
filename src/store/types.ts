@@ -52,11 +52,12 @@ export const sameHash = (a: string, b: string): boolean => a.toLowerCase() === b
 
 /** Fresh record for a live `user.avatar` string (or the current avatar on demand). */
 export function buildAvatarRecord(avatar: string, avatarId?: string): AvatarRecord {
+    const hash = avatar.toLowerCase();
     return {
-        hash: avatar.toLowerCase(),
+        hash,
         ...(avatarId ? { avatarId } : {}),
         timestamp: Date.now(),
-        format: avatar.startsWith("a_") ? "gif" : "png",
+        format: hash.startsWith("a_") ? "gif" : "png",
         size: 0,
         hasBlob: false,
         width: 0,
