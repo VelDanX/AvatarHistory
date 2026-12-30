@@ -24,13 +24,13 @@ export const RAIL_SLOT_SIZE = 64;
 export const COPY_SIZE = 1024;
 export const THUMB_REQUEST_SIZE = 128;
 export const ZOOM_MIN = 1;
-export const ZOOM_MAX = 4;
+export const ZOOM_MAX = 5;
 // GPUI reports roughly 3 scroll units per wheel notch (opposite sign to the
 // browser WheelEvent). The reference web lightbox uses exp(-deltaY * 0.0015)
 // with ~120 px per notch: exp(0.18) ≈ 1.2x, so mirror that here as
 // exp(+deltaY * 0.06).
 export const ZOOM_STEP_FACTOR = 0.06;
-export const WHEEL_DOUBLE_CLICK_MS = 320;
+export const WHEEL_DOUBLE_CLICK_MS = 500;
 
 
 

@@ -186,6 +186,7 @@ function releaseDownloadSlot(): void {
 }
 
 const FAILED_RETRY_MS = 30_000;
+const FAILED_LIMIT = 500;
 const failedKeys = new Map<string, number>();
 const pendingBlobs = new Map<string, Promise<boolean>>();
 const revokedFetches = new Set<string>();
@@ -196,6 +197,11 @@ function recordKey(userId: string, hash: string): string {
 
 function markFailed(key: string): void {
     failedKeys.set(key, Date.now());
+    while (failedKeys.size > FAILED_LIMIT) {
+        const oldest = failedKeys.keys().next().value;
+        if (oldest === undefined) break;
+        failedKeys.delete(oldest);
+    }
 }
 
 export function isImageUnavailable(userId: string, rec: AvatarRecord): boolean {

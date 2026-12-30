@@ -115,6 +115,7 @@ const CROP_MIN_SIZE = 0.15;
 const IMAGE_MENU_WIDTH = 230;
 const IMAGE_MENU_HEIGHT = 300;
 const MENU_EDGE_MARGIN = 8;
+const PAN_DRAG_THRESHOLD = 0.006;
 
 function menuPosition(anchor: { x: number; y: number; }): { left: number; top: number; } {
     let viewport: { width: number; height: number; } | null = null;
@@ -136,6 +137,31 @@ function menuPosition(anchor: { x: number; y: number; }): { left: number; top: n
         : y;
     const top = clamp(preferredTop, MENU_EDGE_MARGIN, maxTop);
     return { left, top };
+}
+
+function zoomAnchorForPointer(
+    pointer: Pick<Equicord.SurfacePointerEvent, "clientX" | "clientY"> | undefined,
+    stage: { max: number; marginX: number; marginY: number; }
+): { x: number; y: number; } {
+    if (!pointer || !Number.isFinite(pointer.clientX) || !Number.isFinite(pointer.clientY)) {
+        return { x: 0, y: 0 };
+    }
+    let viewport: { width: number; height: number; } | null = null;
+    try {
+        viewport = equicord.ui.overlay.viewport();
+    } catch {
+        viewport = null;
+    }
+    if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.height)) {
+        return { x: 0, y: 0 };
+    }
+    const frame = Math.max(80, Math.min(viewport.width - stage.marginX, viewport.height - stage.marginY, stage.max));
+    const centerX = viewport.width * 0.5;
+    const centerY = Math.max(80, viewport.height - 252) * 0.5;
+    return {
+        x: clamp((pointer.clientX - centerX) / frame, -0.5, 0.5),
+        y: clamp((pointer.clientY - centerY) / frame, -0.5, 0.5)
+    };
 }
 
 function menuRow(label: string, action: string | null, danger = false, muted = false): Equicord.UiNode {
@@ -889,6 +915,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
     let lastStageClick = 0;
     let lastPanAt = 0;
     let lastActionAt = 0;
+    let panAccum = 0;
     let closed = false;
     let unsubscribe: (() => void) | null = null;
     let handle: Equicord.CustomModalHandle | null = null;
@@ -948,6 +975,14 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
             }
             return;
         }
+        if (state.confirm) {
+            if (key === "escape") {
+                state.confirm = null;
+                state.confirmKey = null;
+                refresh();
+            }
+            return;
+        }
         if (key === "escape") {
                 closeSelf();
             return;
@@ -969,11 +1004,10 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
         }
         if (previousKey && previousKey !== lightboxItemKey(resolved.item)) {
             resetZoom();
+            if (state.crop?.localKey) removeLocalBlob(state.crop.localKey);
             state.crop = null;
-            if (state.confirm === "delete") {
-                state.confirm = null;
-                state.confirmKey = null;
-            }
+            state.confirm = null;
+            state.confirmKey = null;
         }
         handle.update({ body: buildLightboxBody(source, state) });
     };
@@ -1110,6 +1144,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                     return;
                 }
                 if (value === "prev" || value === "next") {
+                    if (state.crop || state.confirm) return;
                     const resolved = currentResolved();
                     if (resolved) {
                         lastActionAt = Date.now();
@@ -1188,7 +1223,7 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 return;
             }
             if (action === "prev" || action === "next") {
-                if (state.crop) return;
+                if (state.crop || state.confirm) return;
                 const resolved = currentResolved();
                 if (!resolved) return;
                 select(resolved.index + (action === "prev" ? -1 : 1), true);
@@ -1211,7 +1246,6 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 return;
             }
             if (action === "pan") {
-                lastPanAt = Date.now();
                 if (state.crop) return;
                 if (state.zoom <= ZOOM_MIN + 0.001) return;
                 const parts = String(value ?? "").split(",").map(Number);
@@ -1220,16 +1254,26 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 const limit = (state.zoom - 1) / 2;
                 state.panX = clamp(state.panX + dx, -limit, limit);
                 state.panY = clamp(state.panY + dy, -limit, limit);
+                panAccum += Math.hypot(dx, dy);
+                if (panAccum >= PAN_DRAG_THRESHOLD) {
+                    lastPanAt = Date.now();
+                    lastStageClick = 0;
+                }
                 refresh();
                 return;
             }
             if (action === "stage") {
+                panAccum = 0;
                 if (state.crop) return;
                 if (Date.now() - lastPanAt < 350) return;
                 const now = Date.now();
                 if (now - lastStageClick <= WHEEL_DOUBLE_CLICK_MS) {
-                    if (state.zoom > ZOOM_MIN) resetZoom();
-                    else applyZoom(2, 0, 0);
+                    if (state.zoom > ZOOM_MIN + 0.001) {
+                        resetZoom();
+                    } else {
+                        const anchor = zoomAnchorForPointer(pointer, stageConfig(galleryItems(source).length > 1));
+                        applyZoom(2, anchor.x, anchor.y);
+                    }
                     refresh();
                     lastStageClick = 0;
                 } else {
@@ -1427,6 +1471,8 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                         if (await removeRecord(item.userId, item.rec)) {
                             forgetAvatarEvidence(item.userId, item.rec.hash);
                             toast("Avatar deleted", "success");
+                        } else {
+                            toast("Avatar was not deleted", "info");
                         }
                     } catch (e) {
                         log.warn("Deleting avatar record failed", e);
@@ -1514,10 +1560,10 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
     refresh();
 }
 
-export function openAvatarHistoryModal(userId: string, startIndex = 0): void {
+export function openAvatarHistoryModal(userId: string, startIndex = 0, startKey?: string): void {
     if (!userId) return;
     if (shouldTrack(userId)) captureUserFromStore(userId);
-    openLightbox({ kind: "user", userId }, startIndex);
+    openLightbox({ kind: "user", userId }, startIndex, startKey);
 }
 
 export function openAvatarGalleryViewer(startKey?: string): void {

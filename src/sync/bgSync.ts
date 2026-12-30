@@ -93,7 +93,13 @@ export class BackgroundSync {
     private async sweep(sizeOverride?: number, staggerOverride?: number): Promise<void> {
         if (this.sweeping || this.stopped) return;
         const ready = await this.ready;
-        if (!ready || this.sweeping || this.stopped) return;
+        if (this.stopped || this.sweeping) return;
+        if (!ready) {
+            // Storage failed to load. Keep the sweep chain alive so a later
+            // retry/reload can pick it up instead of dying for the session.
+            this.scheduleNext();
+            return;
+        }
         if (Date.now() < this.pausedUntil) {
             this.scheduleNext(Math.max(0, this.pausedUntil - Date.now()) + 1000);
             return;

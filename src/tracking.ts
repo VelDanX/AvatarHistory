@@ -228,7 +228,9 @@ export function resetTrackingSession(): void {
     storeCaptureAt.clear();
     pendingCdnChecks.clear();
     recentPull = null;
-    gapFillInFlight = null;
+    gapFillPromise = null;
+    gapFillAgain = false;
+    gapFillToken++;
     fetchUnavailable = false;
     fetchUnavailableLogged = false;
     restUnavailable = false;
@@ -318,10 +320,15 @@ async function fetchAvatarBytesForCompare(
 ): Promise<Uint8Array | null> {
     const formats: AvatarFormat[] = [preferredFormat, ...avatarFormatsFor(formatFromHash(hash))]
         .filter((fmt, i, all) => all.indexOf(fmt) === i);
+    // One shared deadline for the whole walk: each candidate had its own 20 s
+    // timeout, so a dead CDN could hold a gateway event for minutes.
+    const deadline = Date.now() + 20_000;
     for (const format of formats) {
         const urls = buildAvatarUrlFallbacks(userId, hash, format, avatarId, [256]);
         for (const url of urls) {
-            const bytes = await fetchImageBytes(url);
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) return null;
+            const bytes = await fetchImageBytes(url, remaining);
             if (bytes) return bytes;
         }
     }
@@ -405,10 +412,10 @@ export async function recordUserAvatar(user: KnownUser): Promise<void> {
     if (newest && sameHash(newest.hash, rec.hash) && !newest.hasBlob) void ensureAvatarBlob(user.id, newest);
 }
 
-async function recordAvatarHash(userId: string, hash: string, avatarId?: string): Promise<boolean> {
+async function recordAvatarHash(userId: string, hash: string, avatarId?: string, timestamp?: number): Promise<boolean> {
     const normalized = hash.toLowerCase();
     const generation = getStoreGeneration();
-    const rec = buildAvatarRecord(normalized, avatarId);
+    const rec = buildAvatarRecord(normalized, avatarId, timestamp);
     const known = getHistory(userId).find(r => sameHash(r.hash, rec.hash));
     if (known) {
         if (!avatarId) setLastSeen(userId);
@@ -484,15 +491,31 @@ async function getSweepIds(): Promise<string[]> {
     return sweepTargetIds(settings.store.trackFriends).filter(delayedUserIds());
 }
 
-let gapFillInFlight: Promise<void> | null = null;
+let gapFillPromise: Promise<void> | null = null;
+let gapFillToken = 0;
+let gapFillAgain = false;
 
 export function fillHistoryGaps(): Promise<void> {
-    if (gapFillInFlight) return gapFillInFlight;
-    const fill = fillHistoryGapsNow().finally(() => {
-        if (gapFillInFlight === fill) gapFillInFlight = null;
-    });
-    gapFillInFlight = fill;
-    return fill;
+    if (gapFillPromise) {
+        // A trackFriends toggle can land while a pass is still walking a
+        // different target set; queue another pass and let the caller await
+        // the same chain instead of joining a stale one.
+        gapFillAgain = true;
+        return gapFillPromise;
+    }
+    const token = ++gapFillToken;
+    const run = (async () => {
+        try {
+            do {
+                gapFillAgain = false;
+                await fillHistoryGapsNow();
+            } while (gapFillAgain);
+        } finally {
+            if (gapFillToken === token) gapFillPromise = null;
+        }
+    })();
+    gapFillPromise = run;
+    return run;
 }
 
 async function fillHistoryGapsNow(): Promise<void> {
@@ -605,11 +628,22 @@ async function pullRecentFromServerNow(): Promise<number> {
     const recs = getHistory(userId);
     const live = UserStore.getCurrentUser();
     const liveHash = typeof live?.avatar === "string" ? live.avatar.toLowerCase() : null;
+    // The endpoint returns the current avatar first and older ones after it,
+    // but carries no dates. Anchor the timestamps at the current avatar's
+    // record (or a fresh "now" when it is not in history yet) and let each
+    // older archive entry step strictly below it, so the current avatar stays
+    // first instead of the last-probed archive entry landing on top.
+    const currentHash = recents[0]?.hash;
+    const currentRecord = currentHash
+        ? recs.find(r => sameHash(r.hash, currentHash))
+            ?? (liveHash ? recs.find(r => sameHash(r.hash, liveHash)) : undefined)
+        : undefined;
+    const anchor = currentRecord?.timestamp ?? Math.max(Date.now(), (recs[0]?.timestamp ?? 0) + 1);
     let added = 0;
     for (let i = 0; i < recents.length; i++) {
         const { hash, avatarId } = recents[i];
         if (i === 0 && liveHash && hash.toLowerCase() !== liveHash && recs.some(r => sameHash(r.hash, liveHash))) continue;
-        if (await recordAvatarHash(userId, hash, avatarId)) added++;
+        if (await recordAvatarHash(userId, hash, avatarId, anchor - i)) added++;
         if (generation !== getStoreGeneration() || !isStoreHydrated()) return added;
     }
     return added;
@@ -667,7 +701,9 @@ export async function resetAndResync(): Promise<void> {
     userFailureCount.clear();
     storeCaptureAt.clear();
     recentPull = null;
-    gapFillInFlight = null;
+    gapFillPromise = null;
+    gapFillAgain = false;
+    gapFillToken++;
     showToast?.("AvatarHistory: history cleared", "success");
     if (!settings.store.trackSelf) return;
     // Record the live avatar first so the archived pull can skip its twin.

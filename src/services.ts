@@ -70,7 +70,22 @@ export function startAvatarHistory(): void {
     let resolveReady!: (loaded: boolean) => void;
     storeReady = new Promise<boolean>(r => resolveReady = r);
 
-    const loading = loadStore(pendingShutdown ?? undefined);
+    const loadWithRetry = async (): Promise<boolean> => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+            if (myGen !== generation) return false;
+            try {
+                const ok = await loadStore(attempt === 0 ? pendingShutdown ?? undefined : undefined);
+                if (ok) return true;
+                // A falsy result can mean a superseded load; do not retry past it.
+                if (myGen !== generation) return false;
+            } catch (e) {
+                if (attempt === 2) throw e;
+            }
+            await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
+        }
+        return false;
+    };
+    const loading = loadWithRetry();
     startBackgroundSync(storeReady);
 
     let loaded = false;

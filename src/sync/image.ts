@@ -8,8 +8,9 @@ import type { AvatarFormat } from "../store/types";
 
 const IMAGE_FETCH_TIMEOUT_MS = 20_000;
 
-/** Fetches an https URL as bytes; null on network errors, timeout, non-2xx or empty answers. */
-export async function fetchImageBytes(url: string): Promise<Uint8Array | null> {
+/** Fetches an https URL as bytes; null on network errors, timeout, non-2xx or empty answers.
+ *  `timeoutMs` lets callers give a multi-request walk one shared deadline. */
+export async function fetchImageBytes(url: string, timeoutMs = IMAGE_FETCH_TIMEOUT_MS): Promise<Uint8Array | null> {
     const AbortCtor = (globalThis as any).AbortController;
     const control = typeof AbortCtor === "function" ? new AbortCtor() : null;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -21,7 +22,7 @@ export async function fetchImageBytes(url: string): Promise<Uint8Array | null> {
             timer = setTimeout(() => {
                 control?.abort();
                 resolve(null);
-            }, IMAGE_FETCH_TIMEOUT_MS);
+            }, timeoutMs);
         });
         const res = await Promise.race([request, timeout]);
         if (!res || !res.ok) return null;
@@ -90,6 +91,35 @@ export function parseImageDimensions(
     format: AvatarFormat
 ): { width: number; height: number; } | null {
     if (!bytes || bytes.length < 10) return null;
+    // JPEG is picked locally (picked images / clipboard); the callers pass
+    // "png" as the fallback format for it, so detect the magic before that.
+    if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+        let i = 2;
+        while (i + 9 < bytes.length) {
+            if (bytes[i] !== 0xff) {
+                i++;
+                continue;
+            }
+            const marker = bytes[i + 1];
+            if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+                i += 2;
+                continue;
+            }
+            const length = readU16BE(bytes, i + 2);
+            if (length < 2) return null;
+            const isSof = (marker >= 0xc0 && marker <= 0xc3)
+                || (marker >= 0xc5 && marker <= 0xc7)
+                || (marker >= 0xc9 && marker <= 0xcb)
+                || (marker >= 0xcd && marker <= 0xcf);
+            if (isSof) {
+                const height = readU16BE(bytes, i + 5);
+                const width = readU16BE(bytes, i + 7);
+                return width && height ? { width, height } : null;
+            }
+            i += 2 + length;
+        }
+        return null;
+    }
     if (format === "png") {
         if (bytes.length < 24
             || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return null;

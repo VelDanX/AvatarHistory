@@ -288,6 +288,29 @@ function saveBytesToDownloads(
     }
 }
 
+type SaveOutcome = "saved" | "cancelled" | "failed";
+
+/** Only a bridge that lost the save task ever reaches the timeout; a real save dialog can stay open this long. */
+const SAVE_DIALOG_TIMEOUT_MS = 10 * 60_000;
+
+/** Races the host save so a task the bridge never settles still ends in a toast instead of a silent hang. */
+function withSaveTimeout<T>(save: T): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Saving timed out")), SAVE_DIALOG_TIMEOUT_MS);
+        Promise.resolve(save).then(
+            value => { clearTimeout(timer); resolve(value); },
+            error => { clearTimeout(timer); reject(error); }
+        );
+    });
+}
+
+export interface DownloadAvatarOptions {
+    /** Write straight into the Downloads folder instead of asking for a location. */
+    direct?: boolean;
+    /** Suppress the per-file success toast (bulk downloads show one summary). */
+    quiet?: boolean;
+}
+
 /** Fetches a verified image from the CDN, at a fixed size or the original
  *  quality fallback chain. */
 async function fetchImageForDownload(
@@ -310,20 +333,67 @@ async function fetchImageForDownload(
     return null;
 }
 
-export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise<boolean> {
+export async function downloadAvatar(
+    userId: string,
+    rec: AvatarRecord,
+    options: DownloadAvatarOptions = {}
+): Promise<boolean> {
     const initial = liveRecord(userId, rec);
     const user = resolveKnownUser(userId);
     const username = user?.username ?? userId;
+    const direct = options.direct === true;
+    const quiet = options.quiet === true;
+    const saveBytes = async (
+        bytes: Uint8Array,
+        format: AvatarFormat,
+        filename: string
+    ): Promise<SaveOutcome> => {
+        if (direct) return saveBytesToDownloads(userId, bytes, format, filename) ? "saved" : "failed";
+        const files = (globalThis as any).equicord?.files;
+        if (typeof files?.saveBytes !== "function") {
+            return saveBytesToDownloads(userId, bytes, format, filename) ? "saved" : "failed";
+        }
+        try {
+            const saved = await withSaveTimeout(files.saveBytes(filename, bytes));
+            return saved ? "saved" : "cancelled";
+        } catch (e) {
+            log.warn("Saving avatar file failed", e);
+            return "failed";
+        }
+    };
+    const acceptSaved = (outcome: SaveOutcome): boolean => {
+        if (outcome === "saved") {
+            if (!quiet) toast("Avatar downloaded", "success");
+        } else if (outcome === "cancelled") {
+            if (!quiet) toast("Download cancelled", "info");
+        }
+        return outcome === "saved";
+    };
     try {
         const target = downloadSizeFor(initial);
         if (target !== null) {
-            const sized = await fetchImageForDownload(userId, initial, target);
-            if (sized
-                && saveBytesToDownloads(userId, sized.bytes, sized.format, downloadFilename(username, initial, sized.format))) {
-                toast("Avatar downloaded", "success");
-                return true;
+            // A local copy that already covers the requested bucket cannot be
+            // improved by fetching the same pixels from the CDN again.
+            const native = Math.max(initial.width || 0, initial.height || 0);
+            if (hasLocalBlob(userId, initial) && native > 0 && target >= native) {
+                const raw = (globalThis as any).equicord?.blobs?.read?.(blobKeyFor(userId, initial.hash, initial.format));
+                const bytes = typeof raw === "string" && raw ? base64ToBytes(raw) : null;
+                if (bytes?.length) {
+                    const outcome = await saveBytes(bytes, initial.format, downloadFilename(username, initial, initial.format));
+                    if (outcome !== "failed") return acceptSaved(outcome);
+                }
             }
-            if (!sized) toast("Requested size unavailable, saving the original", "warning");
+            const sized = await fetchImageForDownload(userId, initial, target);
+            if (sized) {
+                const outcome = await saveBytes(sized.bytes, sized.format, downloadFilename(username, initial, sized.format));
+                if (outcome !== "failed") return acceptSaved(outcome);
+                if (!direct) {
+                    toast("Failed to download avatar", "critical");
+                    return false;
+                }
+            } else {
+                toast("Requested size unavailable, saving the original", "warning");
+            }
         }
         let current = liveRecord(userId, initial);
         if (!hasLocalBlob(userId, current)) {
@@ -333,12 +403,22 @@ export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise
         if (hasLocalBlob(userId, current)) {
             const hostBlobs = (globalThis as any).equicord?.blobs;
             const format = current.format;
-            if (hostBlobs?.saveToDownloads?.(
-                blobKeyFor(userId, current.hash, format),
-                downloadFilename(username, current, format)
-            )) {
-                toast("Avatar downloaded", "success");
-                return true;
+            const filename = downloadFilename(username, current, format);
+            const key = blobKeyFor(userId, current.hash, format);
+            if (direct) {
+                if (hostBlobs?.saveToDownloads?.(key, filename)) {
+                    if (!quiet) toast("Avatar downloaded", "success");
+                    return true;
+                }
+            } else {
+                const raw = hostBlobs?.read?.(key);
+                const bytes = typeof raw === "string" && raw ? base64ToBytes(raw) : null;
+                if (bytes?.length) {
+                    const outcome = await saveBytes(bytes, format, filename);
+                    if (outcome !== "failed") return acceptSaved(outcome);
+                    toast("Failed to download avatar", "critical");
+                    return false;
+                }
             }
         }
         if (isImageUnavailable(userId, current)) {
@@ -346,10 +426,9 @@ export async function downloadAvatar(userId: string, rec: AvatarRecord): Promise
             return false;
         }
         const original = await fetchImageForDownload(userId, current, null);
-        if (original
-            && saveBytesToDownloads(userId, original.bytes, original.format, downloadFilename(username, current, original.format))) {
-            toast("Avatar downloaded", "success");
-            return true;
+        if (original) {
+            const outcome = await saveBytes(original.bytes, original.format, downloadFilename(username, current, original.format));
+            if (outcome !== "failed") return acceptSaved(outcome);
         }
         toast("Failed to download avatar", "critical");
         return false;

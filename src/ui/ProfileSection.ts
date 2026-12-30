@@ -27,7 +27,7 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
         radius: 12,
         overflowHidden: true,
         background: "#00000000",
-        action: `open:${userId}:${index}`,
+        action: `open:${userId}:${index}:${rec.hash.toLowerCase()}`,
         hover: true,
         hoverBackground: "#ffffff14",
         children: [
@@ -56,7 +56,7 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
                 align: "center",
                 padding: 4,
                 radius: 8,
-                action: `open:${userId}:0`,
+                action: `open:${userId}:0:${recs[0].hash.toLowerCase()}`,
                 hover: true,
                 hoverBackground: "#ffffff0d",
                 children: [
@@ -77,16 +77,17 @@ export function handleExtensionClick(payload: Equicord.UiClickEvent | undefined)
         const rest = action.slice(5);
         let userId = rest || payload.userId || "";
         let start = 0;
-        const separator = rest.lastIndexOf(":");
-        if (separator > 0) {
-            const maybeId = rest.slice(0, separator);
-            const index = Number(rest.slice(separator + 1));
-            if (/^\d+$/.test(maybeId) && Number.isInteger(index) && index >= 0) {
-                userId = maybeId;
+        let startKey: string | undefined;
+        const parts = rest.split(":");
+        if (parts.length >= 2 && /^\d+$/.test(parts[0])) {
+            const index = Number(parts[1]);
+            if (Number.isInteger(index) && index >= 0) {
+                userId = parts[0];
                 start = index;
+                if (parts[2]) startKey = `${parts[0]}:${parts[2].toLowerCase()}`;
             }
         }
-        if (userId) openAvatarHistoryModal(userId, start);
+        if (userId) openAvatarHistoryModal(userId, start, startKey);
         return;
     }
     if (action === "open" && payload.userId) openAvatarHistoryModal(payload.userId);

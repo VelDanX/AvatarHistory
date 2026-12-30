@@ -359,6 +359,7 @@ export function refreshGalleryUi(): void {
 }
 
 export function closeGalleryWindow(): void {
+    galleryConfirmingDelete = false;
     const handle = galleryModalHandle;
     galleryModalHandle = null;
     if (!handle) return;
@@ -376,6 +377,7 @@ export function openAvatarGalleryWindow(): void {
     galleryLastClick = null;
     let handle: Equicord.CustomModalHandle | null = null;
     const onClose = (): void => {
+        galleryConfirmingDelete = false;
         if (galleryModalHandle === handle) galleryModalHandle = null;
         handle = null;
     };
@@ -385,8 +387,12 @@ export function openAvatarGalleryWindow(): void {
         overlay: true,
         body: buildGalleryWindowBody(),
         footer: [],
-        onAction(action) {
+        onAction(action, value) {
             if (!handle) return;
+            if (action === "key" && typeof value === "string" && value.toLowerCase() === "escape") {
+                closeGalleryWindow();
+                return;
+            }
             if (action === "noop") {
                 galleryLastActionAt = Date.now();
                 return;
@@ -458,12 +464,12 @@ export function handleGalleryAction(action: string): void {
             let done = 0;
             for (const entry of targets) {
                 try {
-                    if (await downloadAvatar(entry.userId, entry.rec)) done++;
+                    if (await downloadAvatar(entry.userId, entry.rec, { direct: true, quiet: true })) done++;
                 } catch (e) {
                     log.warn("Downloading gallery avatar failed", entry.userId, entry.rec.hash, e);
                 }
             }
-            if (done > 0) toast(`Downloaded ${done} avatar${done === 1 ? "" : "s"}`, "success");
+            if (done > 0) toast(`Downloaded ${done} avatar${done === 1 ? "" : "s"} to Downloads`, "success");
         })();
         return;
     }

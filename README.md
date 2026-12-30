@@ -93,73 +93,55 @@ The dedicated **AvatarHistory** tab (settings sidebar → AvatarHistory) contain
 
 ## Install
 
-This is the Equicord-2 (`dev` branch) plugin, not the Equicord/Electron `userplugins` build.
+This is the Equicord-2 (`dev` branch) plugin for Discord Phoenix, not the classic Equicord/Electron `userplugins` build.
 
-1. Apply `patches/equicord2-ui-hooks.patch` to your Equicord-2 checkout from its root:
+Requires Git, Rust, `just`, Node.js 22.18+ and pnpm.
 
-   ```sh
-   git apply /path/to/avatarHistory-equicord2/patches/equicord2-ui-hooks.patch
-   ```
-
-   The patch is a diff against Equicord-2 `dev` commit `6fe0fec` (the snapshot
-   this plugin is built and tested against). It is a **host-side** patch for
-   `crates/equicord-loader` — see "What the patch is" below. Upstream Equicord-2
-   moves fast, so if your checkout is newer than `6fe0fec` and the patch does not
-   apply cleanly, run `git apply --3way` or rebase the small diff.
-2. Copy this plugin directory into the Equicord-2 checkout as
-   `plugins/avatarHistory/` (or clone directly to that path), then build and
-   install:
+1. Clone Equicord-2 and check out the tested snapshot:
 
    ```sh
-   pnpm --dir plugins run check
-   pnpm --dir plugins run bundle
-   cargo build --release -p equicord-loader
-   cp dist/plugins/avatarHistory.js ~/.local/share/equicord/plugins/
-   cp target/release/libequicord.so ~/.local/lib/equicord2/libequicord.so
+   git clone https://github.com/Equicord/Equicord-2
+   cd Equicord-2
+   git checkout 6fe0fec
    ```
 
-   A release build embeds `dist/plugins/avatarHistory.js` into
-   `libequicord.so`, so re-run `cargo build --release -p equicord-loader` after
-   every plugin bundle. On Linux the loader links `libcurl`, so building
-   Equicord-2 needs the `libcurl4-openssl-dev` / `libcurl.so` development package.
-3. Run Discord Phoenix with the Equicord-2 loader installed, enable the plugin
-   in Equicord settings. The loader log is
-   `~/.local/share/equicord/equicord.log`.
+2. Clone this plugin's `dev` branch into `plugins/avatarHistory`:
 
-Use a Phoenix build the Equicord-2 locators support; other builds can fail to
-locate the settings/profile hooks and then show no plugin sections or nodes.
+   ```sh
+   git clone -b dev https://github.com/VelDanX/AvatarHistory plugins/avatarHistory
+   ```
 
-### What the patch is
+   Or copy an existing `dev` checkout (including `patches/`) to that path.
 
-Equicord-2 runs plugin JavaScript in a QuickJS bridge: plugins describe their
-interface as JSON `UiNode` trees, and the Rust loader converts those trees into
-native Phoenix GPUI views. At the tested `dev` snapshot, the loader did not yet
-expose everything this plugin needs, so `patches/equicord2-ui-hooks.patch`
-adds those host capabilities to `crates/equicord-loader`:
+3. Apply the host patch:
 
-- **Full-window overlay modals** (`overlay: true`) rendered without the native
-  modal frame, with viewport-relative `vw`/`vh`/`calc(...)` lengths,
-  `fitSquare` sizing, absolute/percentage layout, border widths, opacity,
-  tooltipped icon buttons and clickable image nodes;
-- **Input routing** for scroll-wheel zoom, horizontal crop/drag panning and
-  Linux x86-64 Escape/arrow keys to the open overlay modal (including swallowing
-  held-Escape repeats so closing the lightbox never cascades into modals beneath);
-- **Runtime settings-tab visibility** (`equicord.setSettingsTabVisible` and
-  `settingsTab.visible`) plus `equicord.ui.redraw()` so settings components
-  refresh after async actions;
-- **Per-plugin binary blob storage** (`equicord.blobs`) served to GPUI as
-  `equicord/avatars/...` runtime assets, initial horizontal scroll offsets for
-  centered rails, and right-click node actions;
-- **Profile/settings UI hooks**: clickable nodes and actions in profile
-  sections, profile sections in the full profile modal, and
-  `image`/`scroll`/`badge`/`avatar`/`dot`/row/hover/action nodes in COMPONENT
-  settings trees;
-- **Unauthenticated `fetch` tunnel** on Linux x86-64 (libcurl) so CDN probing
-  and same-image comparison work there too.
+   ```sh
+   git apply plugins/avatarHistory/patches/equicord2-ui-hooks.patch
+   ```
 
-The patch does not modify Discord Phoenix itself, only Equicord-2's loader.
-Plugin code and the patch must be kept in sync — regenerate the patch from
-your host diff whenever you change the loader hooks.
+4. Install dependencies and build:
+
+   ```sh
+   just setup
+   just build
+   ```
+
+5. Launch Discord Phoenix with Equicord:
+
+   ```sh
+   # Linux
+   just launch /path/to/discord-phoenix
+   # macOS
+   just launch "/path/to/Discord Phoenix.app"
+   # Windows: close Phoenix first, then start it normally after inject
+   just inject
+   ```
+
+6. In Discord, open **Settings → Equicord → Plugins** and enable **AvatarHistory**.
+
+The loader log is at `~/.local/share/equicord/equicord.log` on Linux and macOS. Use a Phoenix build supported by Equicord-2's locators — other builds may not show plugin sections.
+
+> The patch is a diff against Equicord-2 `dev` commit `6fe0fec`. If a newer checkout rejects it, run `git apply --3way` or rebase the diff.
 
 ## Mirrors
 
@@ -402,74 +384,55 @@ Set avatar находятся в той же панели, а во время з
 
 ## Установка
 
-Это плагин для Equicord-2 (`dev`), а не сборка `src/userplugins` для Equicord / Electron.
+Плагин для Equicord-2 (ветка `dev`) под Discord Phoenix, а не сборка `src/userplugins` для Equicord / Electron.
 
-1. Примените `patches/equicord2-ui-hooks.patch` в корне чекаута Equicord-2:
+Нужны Git, Rust, `just`, Node.js 22.18+ и pnpm.
 
-   ```sh
-   git apply /path/to/avatarHistory-equicord2/patches/equicord2-ui-hooks.patch
-   ```
-
-   Патч сделан против Equicord-2 `dev` коммита `6fe0fec` (снимок, на котором
-   плагин собран и проверен). Это **патч хоста** для `crates/equicord-loader` —
-   подробнее ниже. Upstream `dev` быстро меняется, поэтому если ваш чекаут новее `6fe0fec` и
-   патч не применяется чисто, используйте `git apply --3way` или перебазируйте
-   небольшой diff.
-2. Скопируйте эту папку плагина в чекаут Equicord-2 как
-   `plugins/avatarHistory/`, затем соберите и установите:
+1. Клонируйте Equicord-2 и перейдите на проверенный снимок:
 
    ```sh
-   pnpm --dir plugins run check
-   pnpm --dir plugins run bundle
-   cargo build --release -p equicord-loader
-   cp dist/plugins/avatarHistory.js ~/.local/share/equicord/plugins/
-   cp target/release/libequicord.so ~/.local/lib/equicord2/libequicord.so
+   git clone https://github.com/Equicord/Equicord-2
+   cd Equicord-2
+   git checkout 6fe0fec
    ```
 
-   Release-сборка встраивает `dist/plugins/avatarHistory.js` в
-   `libequicord.so`, поэтому после каждого бандла плагина нужно повторно
-   запускать `cargo build --release -p equicord-loader`. На Linux загрузчик
-   линкуется с `libcurl`, так что для сборки нужен пакет разработки
-   `libcurl4-openssl-dev` / `libcurl.so`.
-3. Запустите Discord Phoenix с установленным загрузчиком Equicord-2 и включите
-   плагин в настройках Equicord. Лог загрузчика:
-   `~/.local/share/equicord/equicord.log`.
+2. Клонируйте ветку `dev` этого плагина в `plugins/avatarHistory`:
 
-Используйте сборку Phoenix, которую поддерживают локаторы Equicord-2; на
-других сборках хуки настроек/профиля могут не найтись, и секции плагина не
-появятся.
+   ```sh
+   git clone -b dev https://github.com/VelDanX/AvatarHistory plugins/avatarHistory
+   ```
 
-### Что это за патч
+   Или скопируйте туда существующий чекаут ветки `dev` (вместе с `patches/`).
 
-Equicord-2 запускает JS плагинов в QuickJS: плагин описывает интерфейс JSON-деревом
-`UiNode`, а Rust-загрузчик превращает его в нативные GPUI-вью Phoenix. На
-проверенном снимке `dev` в загрузчике ещё не было некоторых возможностей,
-которые нужны плагину, поэтому `patches/equicord2-ui-hooks.patch` добавляет их
-в `crates/equicord-loader`:
+3. Примените патч хоста:
 
-- **полноэкранные оверлей-модалки** (`overlay: true`) без нативной рамки, с
-  `vw`/`vh`/`calc(...)`, `fitSquare`, абсолютным/процентным позиционированием,
-  шириной границ, прозрачностью, кнопками-иконками с подсказками и кликабельными
-  картинками;
-- **маршрутизацию ввода** для колеса мыша, перетаскивания кропа и клавиш
-  Escape/стрелок (на Linux x86-64) в открытую оверлей-модалку, включая
-  подавление повторов удержанного Escape, чтобы закрытие лайтбокса не
-  проваливалось в модалки под ним;
-- **управление видимостью вкладки настроек** во время работы (`settingsTab.visible`
-  и `equicord.setSettingsTabVisible`), а также `equicord.ui.redraw()` для
-  обновления компонентов после асинхронных действий;
-- **бинарное хранилище плагинов** (`equicord.blobs`), отдаваемое GPUI как
-  `equicord/avatars/...`, начальный горизонтальный скролл для центрированных
-  лент и правый клик по узлам;
-- **хуки профиля и настроек**: кликабельные узлы и действия в секциях профиля,
-  секции в полном профиле, а также узлы `image`/`scroll`/`badge`/`avatar`/
-  `dot`/row/hover/action в COMPONENT-деревьях настроек;
-- **без авторизации `fetch`-туннель** на Linux x86-64 (libcurl), чтобы пробы CDN
-  и сравнение одинаковых картинок работали и там.
+   ```sh
+   git apply plugins/avatarHistory/patches/equicord2-ui-hooks.patch
+   ```
 
-Патч не меняет сам Discord Phoenix — только загрузчик Equicord-2. Код плагина
-и патч должны обновляться вместе: перегенерируйте патч из diff хоста при
-изменении хуков загрузчика.
+4. Поставьте зависимости и соберите:
+
+   ```sh
+   just setup
+   just build
+   ```
+
+5. Запустите Discord Phoenix с Equicord:
+
+   ```sh
+   # Linux
+   just launch /path/to/discord-phoenix
+   # macOS
+   just launch "/path/to/Discord Phoenix.app"
+   # Windows: сначала закройте Phoenix, после inject запустите его как обычно
+   just inject
+   ```
+
+6. В Discord откройте **Настройки → Equicord → Плагины** и включите **AvatarHistory**.
+
+Лог загрузчика — `~/.local/share/equicord/equicord.log` (Linux и macOS). Используйте сборку Phoenix, которую поддерживают локаторы Equicord-2; на других сборках секции плагина могут не появиться.
+
+> Патч сделан против `dev`-коммита Equicord-2 `6fe0fec`. Если более новый чекаут его не принимает, выполните `git apply --3way` или перебазируйте diff.
 
 ## Зеркала
 

@@ -244,9 +244,10 @@ export async function loadStore(waitFor?: Promise<void>): Promise<boolean> {
     const startedAt = Date.now();
     if (waitFor) await waitFor;
     if (loadGeneration !== storeLoadGeneration) return storeHydrated;
-    const h = await get<unknown>(HISTORY_KEY);
-    if (loadGeneration !== storeLoadGeneration) return storeHydrated;
-    const t = await get<string[] | undefined>(TRACKED_KEY);
+    const [h, t] = await Promise.all([
+        get<unknown>(HISTORY_KEY),
+        get<string[] | undefined>(TRACKED_KEY)
+    ]);
     if (loadGeneration !== storeLoadGeneration) return storeHydrated;
 
     const migrated = migrateStoredHistory(h);
@@ -284,7 +285,12 @@ function queuePersist(): Promise<void> {
         const payload: StoredHistory = { version: HISTORY_VERSION, users: history };
         return set(HISTORY_KEY, payload);
     });
-    persistChain = write.catch(e => log.warn("Writing avatar history failed", e));
+    persistChain = write.catch(e => {
+        // Keep the change marked dirty so a later flush (shutdown included) can
+        // retry it instead of treating a failed write as already saved.
+        historyDirty = true;
+        log.warn("Writing avatar history failed", e);
+    });
     return write;
 }
 
@@ -333,7 +339,10 @@ export async function flushHistory(): Promise<void> {
     }
     historyFlushDue = 0;
     if (!historyDirty) {
+        // A coalesced write may still be in flight; if it fails its catch
+        // re-marks the store dirty, so retry once before shutdown completes.
         await persistChain;
+        if (historyDirty) await persistHistory();
         return;
     }
     await persistHistory();

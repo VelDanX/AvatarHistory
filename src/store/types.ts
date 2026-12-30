@@ -49,12 +49,12 @@ export function formatFromHash(hash: string): AvatarFormat {
 }
 
 /** Fresh record for a live `user.avatar` hash. */
-export function buildAvatarRecord(avatar: string, avatarId?: string): AvatarRecord {
+export function buildAvatarRecord(avatar: string, avatarId?: string, timestamp = Date.now()): AvatarRecord {
     const hash = avatar.toLowerCase();
     return {
         hash,
         ...(avatarId ? { avatarId } : {}),
-        timestamp: Date.now(),
+        timestamp,
         format: formatFromHash(hash),
         size: 0,
         hasBlob: false,
