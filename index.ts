@@ -42,6 +42,11 @@ export default definePlugin({
         ...gateway,
         "equicord:extension-click"(payload: Equicord.UiClickEvent) {
             handleExtensionClick(payload);
+        },
+        // Node controls emit both events; listening to both keeps the section
+        // clickable whichever one the host sends first.
+        "equicord:extension-action"(payload: Equicord.UiClickEvent) {
+            handleExtensionClick(payload);
         }
     },
 

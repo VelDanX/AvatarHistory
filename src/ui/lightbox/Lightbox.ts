@@ -326,7 +326,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
         return {
             type: "stack",
             gap: 8,
-            children: [{ type: "text", text: "No avatar records yet." }]
+            children: [{ type: "text", text: "No avatar records yet" }]
         };
     }
 
@@ -342,7 +342,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
         ? settings.store.trackSelf ? "Tracked automatically (you)" : "Self tracking disabled in settings"
         : autoFriend
             ? "Tracked automatically (friend)"
-            : tracked ? "Stop tracking changes" : "Track avatar changes";
+            : tracked ? "Stop tracking avatar changes" : "Track avatar changes";
 
     const imageUrl = state.crop?.localKey
         ? localBlobAssetPath(state.crop.localKey)
@@ -375,8 +375,8 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             color: "muted",
             hoverColor: "#ffffff",
             boxSize: 44,
-            iconSize: 24,
-            radius: 12,
+            iconSize: 20,
+            radius: 10,
             action: "set-menu",
             active: state.setMenu,
             disabled: Boolean(state.crop?.busy)
@@ -387,11 +387,11 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             label: "",
             icon: "icons/CloudDownload.svg",
             tooltip: hasLocalBlob(userId, rec) ? "Download (local copy)" : "Download",
-            color: "positive",
+            color: "muted",
             hoverColor: "#ffffff",
             boxSize: 44,
-            iconSize: 24,
-            radius: 12,
+            iconSize: 20,
+            radius: 10,
             action: "download"
         },
         {
@@ -400,11 +400,11 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             label: "",
             icon: "icons/Copy.svg",
             tooltip: "Copy URL",
-            color: "link",
+            color: "muted",
             hoverColor: "#ffffff",
             boxSize: 44,
-            iconSize: 24,
-            radius: 12,
+            iconSize: 20,
+            radius: 10,
             action: "copy"
         },
         {
@@ -417,8 +417,8 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             hoverColor: "#f23f43",
             hoverBackground: "#f23f4333",
             boxSize: 44,
-            iconSize: 24,
-            radius: 12,
+            iconSize: 20,
+            radius: 10,
             action: "delete"
         },
         {
@@ -430,8 +430,8 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
             color: "muted",
             hoverColor: "#ffffff",
             boxSize: 44,
-            iconSize: 24,
-            radius: 12,
+            iconSize: 20,
+            radius: 10,
             action: "more",
             active: state.more
         }
@@ -473,14 +473,14 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                             type: "text",
                             text: `${index + 1} of ${count}`,
                             size: 13,
-                            weight: 700,
+                            weight: 600,
                             color: "muted"
                         },
                         {
                             type: "text",
                             text: `${Math.round(state.zoom * 100)}%`,
                             size: 13,
-                            weight: 700,
+                            weight: 600,
                             color: "muted"
                         }
                     ]
@@ -488,7 +488,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                 { type: "divider", vertical: true, height: 14 },
                 {
                     type: "row",
-                    gap: 6,
+                    gap: 8,
                     align: "center",
                     children: [
                         {
@@ -614,7 +614,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                             {
                                 type: "button",
                                 id: "avh-crop-confirm",
-                                label: state.crop.busy ? "Setting…" : "Set avatar",
+                                label: state.crop.busy ? "Setting…" : "Set as avatar",
                                 variant: "secondary",
                                 action: "crop-confirm",
                                 disabled: state.crop.busy
@@ -731,7 +731,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                             paddingX: 8,
                             paddingY: 4,
                             children: [
-                                { type: "text", text: "MANAGE", size: 11, weight: 700, color: "muted" }
+                                { type: "text", text: "Manage", size: 12, weight: 600, color: "muted" }
                             ]
                         },
                         menuRow("Remember current avatar", "remember"),
@@ -769,10 +769,10 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
                             paddingX: 8,
                             paddingY: 4,
                             children: [
-                                { type: "text", text: "SET AVATAR", size: 11, weight: 700, color: "muted" }
+                                { type: "text", text: "Set avatar", size: 12, weight: 600, color: "muted" }
                             ]
                         },
-                        menuRow("Set this avatar", "set"),
+                        menuRow("Set as avatar", "set"),
                         menuRow("Choose image from computer…", "set-local"),
                         menuRow("Paste image from clipboard", "paste-image")
                     ]

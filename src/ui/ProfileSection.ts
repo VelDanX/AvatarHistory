@@ -13,7 +13,7 @@ import { isImageUnavailable } from "../store";
 import { placeholderTile } from "./avatarPlaceholder";
 import { openAvatarHistoryModal } from "./lightbox/Lightbox";
 
-export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): Equicord.UiNode | null {
+export function renderProfileSection({ userId, isModal }: Equicord.ProfileSectionProps): Equicord.UiNode | null {
     if (typeof userId !== "string" || !userId) return null;
     if (shouldTrack(userId)) captureUserFromStore(userId);
     const recs = getHistory(userId);
@@ -47,6 +47,11 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
     return {
         type: "stack",
         width: "100%",
+        // Only the full profile modal lays extension nodes out edge to edge while
+        // its own content sits in a 26px gutter. Popouts and sidebars already pad
+        // their sections, so adding the gutter there would double it.
+        paddingX: isModal ? 24 : 0,
+        paddingBottom: isModal ? 16 : 0,
         gap: 8,
         children: [
             {
@@ -54,17 +59,27 @@ export function renderProfileSection({ userId }: Equicord.ProfileSectionProps): 
                 width: "100%",
                 gap: 8,
                 align: "center",
+                justify: "between",
                 padding: 4,
                 radius: 8,
                 action: `open:${userId}:0:${recs[0].hash.toLowerCase()}`,
                 hover: true,
                 hoverBackground: "#ffffff0d",
                 children: [
-                    { type: "text", text: "AVATAR HISTORY", size: 14, weight: 700, color: "muted", hoverColor: "#a5b4ff" },
-                    { type: "text", text: `${count} ${count === 1 ? "change" : "changes"}`, size: 12, color: "muted", hoverColor: "#a5b4ff" },
+                    {
+                        type: "row",
+                        gap: 8,
+                        align: "center",
+                        children: [
+                            { type: "text", text: "Avatar history", size: 14, weight: 600, color: "muted", hoverColor: "#a5b4ff" },
+                            { type: "text", text: `${count} ${count === 1 ? "change" : "changes"}`, size: 12, color: "muted", hoverColor: "#a5b4ff" }
+                        ]
+                    },
                     { type: "icon", icon: "icons/ArrowSmallRight.svg", size: 14, color: "muted", hoverColor: "#a5b4ff" }
                 ]
             },
+            // Four 48px thumbs plus 6px gaps fit the narrow profile card; 8px
+            // pushes the last tile past the card edge.
             { type: "row", width: "100%", gap: 6, children: thumbs }
         ]
     };

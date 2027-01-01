@@ -210,8 +210,8 @@ function galleryHeaderNode(entries: GalleryEntry[], modal: boolean): Equicord.Ui
                 gap: 8,
                 align: "center",
                 children: [
-                    { type: "text", text: "Avatar gallery", size: modal ? 18 : 15, weight: modal ? 700 : 600, color: "muted" },
-                    { type: "badge", text: String(entries.length), color: "muted", bg: "#ffffff1a" }
+                    { type: "text", text: "Avatar gallery", size: modal ? 18 : 15, weight: 600, color: "muted" },
+                    { type: "text", text: "· " + entries.length, size: 12, color: "muted" }
                 ]
             },
             modal
@@ -339,7 +339,7 @@ function buildGalleryWindowBody(): Equicord.UiNode {
                     galleryStorageNode(entries),
                     entries.length
                         ? galleryGridNode(entries, 520, "avh-gallery-modal", true)
-                        : { type: "text", text: "No avatar records yet.", size: 13, color: "muted" },
+                        : { type: "text", text: "No avatar records yet", size: 13, color: "muted" },
                     galleryToolbarNode(entries)
                 ]
             }

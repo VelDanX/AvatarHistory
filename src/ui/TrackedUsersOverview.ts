@@ -43,7 +43,7 @@ function overviewEntries(): OverviewEntry[] {
 }
 
 function sourceBadge(source: "self" | "friend" | "manual"): Equicord.UiNode {
-    const text = source === "self" ? "YOU" : source === "friend" ? "FRIEND" : "MANUAL";
+    const text = source === "self" ? "you" : source === "friend" ? "friend" : "manual";
     return { type: "badge", text, color: "muted", bg: "#ffffff1a" };
 }
 
@@ -56,7 +56,7 @@ export function renderTrackedOverview(): Equicord.UiNode {
             align: "center",
             children: [
                 { type: "text", text: "Tracked users", size: 15, weight: 600, color: "muted" },
-                { type: "badge", text: String(entries.length), color: "muted", bg: "#ffffff1a" }
+                { type: "text", text: "· " + entries.length, size: 12, color: "muted" }
             ]
         }
     ];
@@ -90,7 +90,7 @@ export function renderTrackedOverview(): Equicord.UiNode {
             gap: 8,
             align: "center",
             justify: "between",
-            paddingX: 6,
+            paddingX: 8,
             paddingY: 4,
             radius: 8,
             hover: true,
@@ -135,8 +135,8 @@ export function renderTrackedOverview(): Equicord.UiNode {
                                     hoverBackground: "#ffffff2e",
                                     action: `copy-id:${entry.id}`,
                                     children: [
-                                        { type: "icon", icon: "icons/Copy.svg", size: 11, color: "muted" },
-                                        { type: "text", text: entry.id, size: 11, color: "muted" }
+                                        { type: "icon", icon: "icons/Copy.svg", size: 12, color: "muted" },
+                                        { type: "text", text: entry.id, size: 12, color: "muted" }
                                     ]
                                 }
                             ]
