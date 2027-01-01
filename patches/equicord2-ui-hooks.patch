@@ -2940,7 +2940,7 @@ index 33a53d4..3a65e7d 100644
      static REQUESTED: Mutex<Option<HashMap<String, Loaded>>> = Mutex::new(None);
      let mut requested = REQUESTED.lock().unwrap_or_else(|err| err.into_inner());
 diff --git a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
-index 0d29d7b..f98c22d 100644
+index 0d29d7b..97f5941 100644
 --- a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 +++ b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 @@ -25,7 +25,11 @@ pub(crate) mod leyline;
@@ -2955,16 +2955,20 @@ index 0d29d7b..f98c22d 100644
  static CARD_USER: AtomicUsize = AtomicUsize::new(0);
  static MEMBER_SINCE_TRAMP: AtomicUsize = AtomicUsize::new(0);
  #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
-@@ -36,6 +40,8 @@ static SCOPE_APP: AtomicUsize = AtomicUsize::new(0);
- static SCOPE_SIDE_BAR: AtomicBool = AtomicBool::new(false);
- static CARD_MODE: AtomicUsize = AtomicUsize::new(0);
- static MEMBER_SINCE_SHOWN: AtomicBool = AtomicBool::new(false);
-+static IN_POPOUT: AtomicBool = AtomicBool::new(false);
-+static IN_ACCOUNT_POPOUT: AtomicBool = AtomicBool::new(false);
- static BEFORE_ROLES: AtomicBool = AtomicBool::new(false);
- #[cfg(all(windows, target_arch = "x86_64"))]
- static ROLE_SECTION: AtomicUsize = AtomicUsize::new(0);
-@@ -527,6 +533,69 @@ fn hookable(image: &Image, bodies: &ProfileBodies) -> Result<(), String> {
+@@ -54,6 +58,12 @@ static ACTIVITY_STACK: AtomicUsize = AtomicUsize::new(0);
+ static PROFILE_PALETTE: AtomicBool = AtomicBool::new(false);
+ 
+ thread_local! {
++    // Render scopes are per-thread: multi-account Phoenix renders each account's
++    // window on its own thread, and a shared flag let one account's popout body
++    // clear the other's scope mid-render, so the profile popout hook added a
++    // second copy of every section next to the account popout's own copy.
++    static IN_POPOUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++    static IN_ACCOUNT_POPOUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+     pub(crate) static COLLECTION_COLORS: std::cell::Cell<[Option<[f32; 4]>; 2]> = const { std::cell::Cell::new([None; 2]) };
+ }
+ 
+@@ -527,6 +537,69 @@ fn hookable(image: &Image, bodies: &ProfileBodies) -> Result<(), String> {
      Ok(())
  }
  
@@ -3034,7 +3038,7 @@ index 0d29d7b..f98c22d 100644
  pub fn locate_profile_bodies(image: &Image) -> Result<ProfileBodies, String> {
      let popout_any = function_using(image, b"profile_upsell.profile_popout")?;
      let connections = functions_referencing(image, b"prof-connections-section");
-@@ -1149,6 +1218,10 @@ fn profile_sections_div(g: &Gpui, user_id: u64, side_bar: bool, placement: Place
+@@ -1149,11 +1222,20 @@ fn profile_sections_div(g: &Gpui, user_id: u64, side_bar: bool, placement: Place
      Some(column)
  }
  
@@ -3045,11 +3049,21 @@ index 0d29d7b..f98c22d 100644
  #[cfg(target_arch = "x86_64")]
  extern "C" fn eq_profile_div_post(out: *mut u8, user_id: u64) {
      if crate::plugin_api::extensions::is_snowflake(user_id) {
-@@ -1176,20 +1249,22 @@ extern "C" fn eq_profile_div_post(out: *mut u8, user_id: u64) {
+         crate::plugin_api::extensions::record_profile_user(user_id);
+     }
++    if IN_ACCOUNT_POPOUT.with(|flag| flag.get()) {
++        // The account popout detour already prepends the sections; a nested
++        // profile card must not append the same sections a second time.
++        return;
++    }
+     if out.is_null() || !gpui::is_ready() {
+         return;
+     }
+@@ -1176,20 +1258,22 @@ extern "C" fn eq_profile_div_post(out: *mut u8, user_id: u64) {
  }
  
  extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
-+    if IN_ACCOUNT_POPOUT.load(Ordering::Relaxed) {
++    if IN_ACCOUNT_POPOUT.with(|flag| flag.get()) {
 +        return;
 +    }
      let side_bar = SCOPE_SIDE_BAR.load(Ordering::Relaxed);
@@ -3076,29 +3090,34 @@ index 0d29d7b..f98c22d 100644
      let mut registry = REGISTRY.lock().unwrap_or_else(|error| error.into_inner());
      if let Some(profile) = registry.profiles.get_mut(&(user_id, View::Card(side_bar)))
          && profile.has_activity != activity
-@@ -1201,6 +1276,11 @@ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
+@@ -1201,6 +1285,16 @@ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
  }
  
  extern "C" fn eq_member_since_post(out: *mut [u64; 4]) {
-+    if IN_POPOUT.load(Ordering::Relaxed) {
++    if IN_POPOUT.with(|flag| flag.get()) {
 +        // The popout body appends sections at its root; inserting into the fixed-height
 +        // member-since row clipped them in the account popout.
++        return;
++    }
++    if IN_ACCOUNT_POPOUT.with(|flag| flag.get()) {
++        // The account popout detour already prepends the sections; a nested
++        // member-since row must not append the same sections a second time.
 +        return;
 +    }
      let user_id = SCOPE_USER.load(Ordering::Relaxed);
      if user_id == 0 {
          return;
-@@ -1824,7 +1904,9 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
+@@ -1824,7 +1918,9 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
      SCOPE_USER.store(user, Ordering::Relaxed);
      // SAFETY: `cx` is the card's `&mut Context`, which starts with its `&mut App`.
      SCOPE_APP.store(unsafe { (cx as *const usize).read() }, Ordering::Relaxed);
-+    IN_POPOUT.store(true, Ordering::Relaxed);
++    IN_POPOUT.with(|flag| flag.set(true));
      let result = original(out, card, a, b, cx);
-+    IN_POPOUT.store(false, Ordering::Relaxed);
++    IN_POPOUT.with(|flag| flag.set(false));
      SCOPE_USER.store(0, Ordering::Relaxed);
      eq_profile_popout_post(out.cast(), user);
      #[cfg(windows)]
-@@ -1833,6 +1915,68 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
+@@ -1833,6 +1929,68 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
      result
  }
  
@@ -3127,9 +3146,9 @@ index 0d29d7b..f98c22d 100644
 +extern "C-unwind" fn account_popout_detour(out: *mut u8, a: usize, b: usize, c: usize) -> *mut u8 {
 +    // SAFETY: set before the entry is patched.
 +    let original: AccountBody = unsafe { core::mem::transmute(ACCOUNT_TRAMP.load(Ordering::Acquire)) };
-+    IN_ACCOUNT_POPOUT.store(true, Ordering::Relaxed);
++    IN_ACCOUNT_POPOUT.with(|flag| flag.set(true));
 +    let result = original(out, a, b, c);
-+    IN_ACCOUNT_POPOUT.store(false, Ordering::Relaxed);
++    IN_ACCOUNT_POPOUT.with(|flag| flag.set(false));
 +    if out.is_null() || c < 0x10000 || !gpui::is_ready() {
 +        return result;
 +    }
@@ -3167,7 +3186,19 @@ index 0d29d7b..f98c22d 100644
  #[cfg(target_arch = "x86_64")]
  type Dates = extern "C-unwind" fn(*mut u8, usize, usize, usize, usize, usize) -> *mut u8;
  
-@@ -1853,6 +1997,45 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
+@@ -1841,6 +1999,11 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
+     // SAFETY: set before the entry is patched.
+     let original: Dates = unsafe { core::mem::transmute(MEMBER_SINCE_TRAMP.load(Ordering::Acquire)) };
+     let result = original(out, a, b, c, d, e);
++    if IN_ACCOUNT_POPOUT.with(|flag| flag.get()) {
++        // The account popout detour prepends the sections at the popout root. The
++        // member-since dates built inside it must not append a second copy.
++        return result;
++    }
+     #[cfg(any(windows, target_os = "linux"))]
+     if SCOPE_USER.load(Ordering::Relaxed) == 0 && MODAL_DATES.load(Ordering::Acquire) && e >= 0x10000 {
+         let user = super::nickname_icons::RENDERING_USER.get();
+@@ -1853,6 +2016,45 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
      result
  }
  
@@ -3213,7 +3244,7 @@ index 0d29d7b..f98c22d 100644
  #[cfg(all(target_arch = "x86_64", windows))]
  extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize, cx: usize) -> *mut u8 {
      // SAFETY: set before the entry is patched.
-@@ -1862,9 +2045,6 @@ extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize,
+@@ -1862,9 +2064,6 @@ extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize,
      result
  }
  
@@ -3223,7 +3254,7 @@ index 0d29d7b..f98c22d 100644
  #[cfg(all(target_arch = "x86_64", not(windows)))]
  #[allow(clippy::too_many_arguments)]
  extern "C-unwind" fn about_detour(
-@@ -1912,6 +2092,15 @@ pub fn install(image: &Image) -> String {
+@@ -1912,6 +2111,15 @@ pub fn install(image: &Image) -> String {
      );
      let member_since = locate_member_since(image, bodies.popout_any);
      if let Ok(found) = member_since {
@@ -3239,7 +3270,7 @@ index 0d29d7b..f98c22d 100644
          #[cfg(any(windows, target_os = "linux"))]
          MODAL_DATES.store(found.modal_app, Ordering::Release);
          targets.push((
-@@ -1920,8 +2109,46 @@ pub fn install(image: &Image) -> String {
+@@ -1920,8 +2128,46 @@ pub fn install(image: &Image) -> String {
              &MEMBER_SINCE_TRAMP,
          ));
      }
@@ -3286,7 +3317,7 @@ index 0d29d7b..f98c22d 100644
              #[cfg(windows)]
              if let Err(err) = role_section_calls(image, bodies.popout_any).and_then(|(sites, target)| {
                  for site in sites {
-@@ -1981,7 +2208,7 @@ pub fn install(image: &Image) -> String {
+@@ -1981,7 +2227,7 @@ pub fn install(image: &Image) -> String {
                  crate::log(&format!("profile_sections: {err}"));
              }
              format!(
@@ -3295,7 +3326,7 @@ index 0d29d7b..f98c22d 100644
                  bodies.popout_any - image.base,
                  bodies
                      .about_div
-@@ -1990,11 +2217,14 @@ pub fn install(image: &Image) -> String {
+@@ -1990,11 +2236,14 @@ pub fn install(image: &Image) -> String {
                      |err| format!("no member since: {err}"),
                      |found| format!("member since at {:#x}", found.dates - image.base)
                  ),
