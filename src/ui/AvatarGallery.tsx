@@ -5,6 +5,7 @@
  */
 
 import { useSettings } from "@api/Settings";
+import { CheckmarkLargeBoldIcon } from "@components/Icons";
 import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
 import { moment, showToast, useEffect, useMemo, useReducer, useRef, UserStore, useState } from "@webpack/common";
@@ -248,13 +249,37 @@ function GalleryContent({
             <div className={cl("gallery-header")}>
                 <div className={cl("gallery-header-title")}>
                     <span className={cl("gallery-title")}>Avatar gallery</span>
-                    <span className={cl("gallery-count")}>{entries.length}</span>
+                    <span className={cl("gallery-count")}>
+                        <span aria-hidden="true">·</span>{entries.length}
+                    </span>
                 </div>
                 <div className={cl("gallery-header-actions")}>
                     {paged && entries.length > 0 && (
-                        <span className={cl("gallery-range")}>
-                            {pageStart + 1}–{pageStart + visibleEntries.length} of {entries.length}
-                        </span>
+                        <div className={cl("gallery-pager")}>
+                            {pageCount > 1 && (
+                                <button
+                                    type="button"
+                                    className={cl("gallery-btn")}
+                                    disabled={safePage <= 0}
+                                    onClick={() => setPage(p => Math.max(0, p - 1))}
+                                >
+                                    Previous
+                                </button>
+                            )}
+                            <span className={cl("gallery-range")}>
+                                {pageStart + 1}–{pageStart + visibleEntries.length} of {entries.length}
+                            </span>
+                            {pageCount > 1 && (
+                                <button
+                                    type="button"
+                                    className={cl("gallery-btn")}
+                                    disabled={safePage >= pageCount - 1}
+                                    onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))}
+                                >
+                                    Next
+                                </button>
+                            )}
+                        </div>
                     )}
                     {modal ? (
                         <button type="button" className={cl("gallery-btn")} onClick={() => onClose?.()}>
@@ -262,7 +287,7 @@ function GalleryContent({
                         </button>
                     ) : (
                         <button type="button" className={cl("gallery-btn")} onClick={() => openAvatarGalleryModal()}>
-                            Open window
+                            Open gallery
                         </button>
                     )}
                 </div>
@@ -271,7 +296,7 @@ function GalleryContent({
             <StorageSummary />
 
             {entries.length === 0 ? (
-                <div className={cl("gallery-empty")}>No avatar records yet.</div>
+                <div className={cl("gallery-empty")}>No avatar records yet</div>
             ) : (
                 <div className={cl("gallery-scroll", modal && "gallery-scroll-modal")}>
                     <div className={cl("gallery-grid")}>
@@ -311,34 +336,14 @@ function GalleryContent({
                                             toggle(key);
                                         }}
                                     >
-                                        <span aria-hidden="true">{isSelected ? "✓" : ""}</span>
+                                        <span aria-hidden="true">
+                                            {isSelected && <CheckmarkLargeBoldIcon width={14} height={14} />}
+                                        </span>
                                     </button>
                                 </div>
                             );
                         })}
                     </div>
-                </div>
-            )}
-
-            {paged && pageCount > 1 && (
-                <div className={cl("gallery-pagination")}>
-                    <button
-                        type="button"
-                        className={cl("gallery-btn")}
-                        disabled={safePage <= 0}
-                        onClick={() => setPage(p => Math.max(0, p - 1))}
-                    >
-                        Previous
-                    </button>
-                    <span className={cl("gallery-range")}>Page {safePage + 1} of {pageCount}</span>
-                    <button
-                        type="button"
-                        className={cl("gallery-btn")}
-                        disabled={safePage >= pageCount - 1}
-                        onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))}
-                    >
-                        Next
-                    </button>
                 </div>
             )}
 

@@ -651,7 +651,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
             >
                 <Menu.MenuItem
                     id="set-saved-avatar"
-                    label="Set this avatar"
+                    label="Set as avatar"
                     action={() => openCrop({ userId, rec })}
                 />
                 <Menu.MenuItem
@@ -798,7 +798,7 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
                         onClick={() => void confirmCrop()}
                         disabled={cropBusy}
                     >
-                        {cropBusy ? "Setting…" : "Set avatar"}
+                        {cropBusy ? "Setting…" : "Set as avatar"}
                     </button>
                 </div>
             ) : (

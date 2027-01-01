@@ -8,7 +8,7 @@ import { useSettings } from "@api/Settings";
 import { classNameFactory } from "@utils/css";
 import { useEffect, useReducer, useRef, useState } from "@webpack/common";
 
-import { cachedBlobBytes, cachedBlobCount, cachedObjectUrlCount, history, subscribeBlobCache, subscribeHistory } from "../store";
+import { cachedObjectUrlCount, history, subscribeBlobCache, subscribeHistory } from "../store";
 import { exportHistoryFile, importHistoryFile } from "./lightbox/actions";
 
 const cl = classNameFactory("vc-avh-");
@@ -16,14 +16,8 @@ const cl = classNameFactory("vc-avh-");
 type Busy = "export" | "import" | null;
 
 const STORAGE_SETTING_PATHS = [
-    "plugins.AvatarHistory.cacheBudgetMegabytes",
-    "plugins.AvatarHistory.downloadConcurrency",
     "plugins.AvatarHistory.objectUrlCacheLimit",
 ] satisfies NonNullable<Parameters<typeof useSettings>[0]>;
-
-function formatMb(bytes: number): string {
-    return (bytes / (1024 * 1024)).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1);
-}
 
 function StorageOverview() {
     const store = useSettings(STORAGE_SETTING_PATHS);
@@ -42,35 +36,16 @@ function StorageOverview() {
     let records = 0;
     for (const entry of Object.values(history)) records += entry.records.length;
 
-    const copies = cachedBlobCount();
-    const used = cachedBlobBytes();
+    // The cash budget, MB used and its bar already sit above the gallery; this
+    // block only adds the numbers that block does not show.
     const objectUrls = cachedObjectUrlCount();
-    const budgetMb = Number(store.plugins.AvatarHistory.cacheBudgetMegabytes);
     const objectUrlLimit = Number(store.plugins.AvatarHistory.objectUrlCacheLimit);
-    const budget = budgetMb * 1024 * 1024;
-    const budgetValid = Number.isFinite(budget) && budget > 0;
-    const overBudget = budgetValid && used > budget;
-    const pct = budgetValid ? Math.min(100, Math.max(0, (used / budget) * 100)) : 0;
 
     return (
-        <div
-            className={cl("storage")}
-            title="Local image copies are bounded by the cache budget. History records themselves are never removed by this limit."
-        >
+        <div className={cl("storage")}>
             <span className={cl("storage-line")}>
                 History: <strong>{records}</strong> avatar{records === 1 ? "" : "s"} for <strong>{users}</strong> user{users === 1 ? "" : "s"}
             </span>
-            <span className={cl("storage-line", overBudget && "storage-over")}>
-                Local copies: <strong>{copies}</strong> · {formatMb(used)} MB
-                {budgetValid ? ` of ${budgetMb} MB budget (${Math.round(pct)}%)` : ""}
-                {overBudget ? " — over budget, new copies are skipped" : ""}
-            </span>
-            <div className={cl("storage-bar")}>
-                <div
-                    className={cl("storage-bar-fill", overBudget && "over")}
-                    style={{ width: `${pct}%` }}
-                />
-            </div>
             <span className={cl("storage-line")}>
                 Object URLs: <strong>{objectUrls}</strong>
                 {Number.isFinite(objectUrlLimit) && objectUrlLimit > 0 ? ` of ${objectUrlLimit} cached` : ""}

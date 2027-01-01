@@ -38,7 +38,7 @@ export function openGearMenu(
                 />
                 <Menu.MenuItem
                     id="track"
-                    label={automaticTrackingLabel ?? (isTrackedUser ? "Stop tracking changes" : "Track avatar changes")}
+                    label={automaticTrackingLabel ?? (isTrackedUser ? "Stop tracking avatar changes" : "Track avatar changes")}
                     disabled={trackingDisabled}
                     action={toggleTrack}
                 />

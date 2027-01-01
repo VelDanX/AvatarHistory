@@ -36,28 +36,28 @@ export function LightboxToolbar({
                 className={cl("lb-btn", "lb-set")}
                 onClick={e => onSet(e)}
             >
-                <PencilSparkleIcon width={24} height={24} />
+                <PencilSparkleIcon width={20} height={20} />
             </IconButton>
             <IconButton
                 tooltip="Download"
                 className={cl("lb-btn", "lb-download", rec.hasBlob && "has-blob")}
                 onClick={onDownload}
             >
-                <CloudDownloadIcon width={24} height={24} />
+                <CloudDownloadIcon width={20} height={20} />
             </IconButton>
             <IconButton
                 tooltip="Copy URL"
                 className={cl("lb-btn", "lb-copy")}
                 onClick={onCopy}
             >
-                <CopyIcon width={24} height={24} />
+                <CopyIcon width={20} height={20} />
             </IconButton>
             <IconButton
                 tooltip="Delete"
                 className={cl("lb-btn", "danger")}
                 onClick={onDelete}
             >
-                <TrashIcon width={24} height={24} />
+                <TrashIcon width={20} height={20} />
             </IconButton>
             <IconButton
                 tooltip="More"
@@ -65,7 +65,7 @@ export function LightboxToolbar({
                 onClick={onMoreClick}
                 onContextMenu={onMoreContextMenu}
             >
-                <MainSettingsIcon width={24} height={24} />
+                <MainSettingsIcon width={20} height={20} />
             </IconButton>
         </div>
     );

@@ -60,7 +60,7 @@ export function AvatarHistorySettingsTab() {
     return (
         <div className={cl("tab")}>
             <div className={cl("tab-head")}>
-                <span className={cl("tab-title")}>Avatar History</span>
+                <span className={cl("tab-title")}>Avatar history</span>
                 <span className={cl("tab-subtitle")}>Browse saved avatars, storage usage, tracked users and plugin settings.</span>
             </div>
 

@@ -92,7 +92,9 @@ export function TrackedUsersOverview() {
         <div className={cl("tracked-overview")}>
             <div className={cl("tracked-overview-header")}>
                 <span className={cl("tracked-overview-title")}>Tracked users</span>
-                <span className={cl("tracked-overview-count")}>{entries.length}</span>
+                <span className={cl("tracked-overview-count")}>
+                    <span aria-hidden="true">·</span>{entries.length}
+                </span>
             </div>
             {entries.length === 0 ? (
                 <div className={cl("tracked-overview-empty")}>
@@ -120,14 +122,14 @@ export function TrackedUsersOverview() {
                                         }}
                                         title="Copy User ID"
                                     >
-                                        <CopyIcon width={11} height={11} />
+                                        <CopyIcon width={12} height={12} />
                                         {entry.id}
                                     </button>
                                 </div>
                                 <span className={cl(`tracked-overview-source tracked-overview-source-${entry.source}`)}>
                                     {entry.isSelf ? "you" : entry.isFriend ? "friend" : "manual"}
                                 </span>
-                                {entry.isManual && (
+                                {entry.isManual ? (
                                     <button
                                         type="button"
                                         className={cl("tracked-overview-remove")}
@@ -141,6 +143,10 @@ export function TrackedUsersOverview() {
                                     >
                                         <TrashIcon width={14} height={14} />
                                     </button>
+                                ) : (
+                                    // Keeps the source pill in one column across rows
+                                    // where the remove button has nothing to remove.
+                                    <span className={cl("tracked-overview-remove-slot")} aria-hidden="true" />
                                 )}
                             </div>
                         );
