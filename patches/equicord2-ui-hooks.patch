@@ -2940,7 +2940,7 @@ index 33a53d4..3a65e7d 100644
      static REQUESTED: Mutex<Option<HashMap<String, Loaded>>> = Mutex::new(None);
      let mut requested = REQUESTED.lock().unwrap_or_else(|err| err.into_inner());
 diff --git a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
-index 0d29d7b..97f5941 100644
+index 0d29d7b..04e9cb4 100644
 --- a/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 +++ b/crates/equicord-loader/src/plugin_api/profile_sections/mod.rs
 @@ -25,7 +25,11 @@ pub(crate) mod leyline;
@@ -2955,7 +2955,7 @@ index 0d29d7b..97f5941 100644
  static CARD_USER: AtomicUsize = AtomicUsize::new(0);
  static MEMBER_SINCE_TRAMP: AtomicUsize = AtomicUsize::new(0);
  #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
-@@ -54,6 +58,12 @@ static ACTIVITY_STACK: AtomicUsize = AtomicUsize::new(0);
+@@ -54,6 +58,17 @@ static ACTIVITY_STACK: AtomicUsize = AtomicUsize::new(0);
  static PROFILE_PALETTE: AtomicBool = AtomicBool::new(false);
  
  thread_local! {
@@ -2965,10 +2965,15 @@ index 0d29d7b..97f5941 100644
 +    // second copy of every section next to the account popout's own copy.
 +    static IN_POPOUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 +    static IN_ACCOUNT_POPOUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++    // The account popout renders the shared profile popout body as a sibling call,
++    // not as a nested call, so the IN_ACCOUNT_POPOUT scope is not active there.
++    // Remember the last user whose sections the popout hook already added so the
++    // account-popout detour does not prepend an identical second card.
++    static LAST_POPOUT_SECTION: std::cell::Cell<Option<(u64, Instant)>> = const { std::cell::Cell::new(None) };
      pub(crate) static COLLECTION_COLORS: std::cell::Cell<[Option<[f32; 4]>; 2]> = const { std::cell::Cell::new([None; 2]) };
  }
  
-@@ -527,6 +537,69 @@ fn hookable(image: &Image, bodies: &ProfileBodies) -> Result<(), String> {
+@@ -527,6 +542,69 @@ fn hookable(image: &Image, bodies: &ProfileBodies) -> Result<(), String> {
      Ok(())
  }
  
@@ -3038,7 +3043,7 @@ index 0d29d7b..97f5941 100644
  pub fn locate_profile_bodies(image: &Image) -> Result<ProfileBodies, String> {
      let popout_any = function_using(image, b"profile_upsell.profile_popout")?;
      let connections = functions_referencing(image, b"prof-connections-section");
-@@ -1149,11 +1222,20 @@ fn profile_sections_div(g: &Gpui, user_id: u64, side_bar: bool, placement: Place
+@@ -1149,11 +1227,20 @@ fn profile_sections_div(g: &Gpui, user_id: u64, side_bar: bool, placement: Place
      Some(column)
  }
  
@@ -3059,7 +3064,7 @@ index 0d29d7b..97f5941 100644
      if out.is_null() || !gpui::is_ready() {
          return;
      }
-@@ -1176,20 +1258,22 @@ extern "C" fn eq_profile_div_post(out: *mut u8, user_id: u64) {
+@@ -1176,19 +1263,23 @@ extern "C" fn eq_profile_div_post(out: *mut u8, user_id: u64) {
  }
  
  extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
@@ -3079,18 +3084,18 @@ index 0d29d7b..97f5941 100644
 -            Placement::All
 -        };
 -        eq_profile_any_post(out, user_id, side_bar, placement);
--    }
 +    MEMBER_SINCE_SHOWN.store(false, Ordering::Relaxed);
 +    let placement = if activity || collections_shown || BEFORE_ROLES.load(Ordering::Relaxed) || had_activity(user_id, side_bar) {
 +        Placement::Sections
 +    } else {
 +        Placement::All
 +    };
-+    eq_profile_any_post(out, user_id, side_bar, placement);
++    if eq_profile_any_post(out, user_id, side_bar, placement) {
++        LAST_POPOUT_SECTION.with(|last| last.set(Some((user_id, Instant::now()))));
+     }
      let mut registry = REGISTRY.lock().unwrap_or_else(|error| error.into_inner());
      if let Some(profile) = registry.profiles.get_mut(&(user_id, View::Card(side_bar)))
-         && profile.has_activity != activity
-@@ -1201,6 +1285,16 @@ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
+@@ -1201,6 +1292,16 @@ extern "C" fn eq_profile_popout_post(out: *mut [u64; 4], user_id: u64) {
  }
  
  extern "C" fn eq_member_since_post(out: *mut [u64; 4]) {
@@ -3107,7 +3112,7 @@ index 0d29d7b..97f5941 100644
      let user_id = SCOPE_USER.load(Ordering::Relaxed);
      if user_id == 0 {
          return;
-@@ -1824,7 +1918,9 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
+@@ -1824,7 +1925,9 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
      SCOPE_USER.store(user, Ordering::Relaxed);
      // SAFETY: `cx` is the card's `&mut Context`, which starts with its `&mut App`.
      SCOPE_APP.store(unsafe { (cx as *const usize).read() }, Ordering::Relaxed);
@@ -3117,7 +3122,7 @@ index 0d29d7b..97f5941 100644
      SCOPE_USER.store(0, Ordering::Relaxed);
      eq_profile_popout_post(out.cast(), user);
      #[cfg(windows)]
-@@ -1833,6 +1929,68 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
+@@ -1833,6 +1936,75 @@ extern "C-unwind" fn popout_detour(out: *mut u8, card: usize, a: usize, b: usize
      result
  }
  
@@ -3166,6 +3171,13 @@ index 0d29d7b..97f5941 100644
 +    if orig[0] == 0 {
 +        return result;
 +    }
++    if LAST_POPOUT_SECTION.with(|last| {
++        last.get().is_some_and(|(last_user, at)| {
++            last_user == user && at.elapsed() < Duration::from_millis(250)
++        })
++    }) {
++        return result;
++    }
 +    let g = Gpui;
 +    let section = gpui::render_with_app(app as *mut core::ffi::c_void, || {
 +        profile_sections_div(&g, user, false, Placement::All)
@@ -3186,7 +3198,7 @@ index 0d29d7b..97f5941 100644
  #[cfg(target_arch = "x86_64")]
  type Dates = extern "C-unwind" fn(*mut u8, usize, usize, usize, usize, usize) -> *mut u8;
  
-@@ -1841,6 +1999,11 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
+@@ -1841,6 +2013,11 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
      // SAFETY: set before the entry is patched.
      let original: Dates = unsafe { core::mem::transmute(MEMBER_SINCE_TRAMP.load(Ordering::Acquire)) };
      let result = original(out, a, b, c, d, e);
@@ -3198,7 +3210,7 @@ index 0d29d7b..97f5941 100644
      #[cfg(any(windows, target_os = "linux"))]
      if SCOPE_USER.load(Ordering::Relaxed) == 0 && MODAL_DATES.load(Ordering::Acquire) && e >= 0x10000 {
          let user = super::nickname_icons::RENDERING_USER.get();
-@@ -1853,6 +2016,45 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
+@@ -1853,6 +2030,45 @@ extern "C-unwind" fn member_since_detour(out: *mut u8, a: usize, b: usize, c: us
      result
  }
  
@@ -3244,7 +3256,7 @@ index 0d29d7b..97f5941 100644
  #[cfg(all(target_arch = "x86_64", windows))]
  extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize, cx: usize) -> *mut u8 {
      // SAFETY: set before the entry is patched.
-@@ -1862,9 +2064,6 @@ extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize,
+@@ -1862,9 +2078,6 @@ extern "C-unwind" fn about_detour(out: *mut u8, card: usize, a: usize, b: usize,
      result
  }
  
@@ -3254,7 +3266,7 @@ index 0d29d7b..97f5941 100644
  #[cfg(all(target_arch = "x86_64", not(windows)))]
  #[allow(clippy::too_many_arguments)]
  extern "C-unwind" fn about_detour(
-@@ -1912,6 +2111,15 @@ pub fn install(image: &Image) -> String {
+@@ -1912,6 +2125,15 @@ pub fn install(image: &Image) -> String {
      );
      let member_since = locate_member_since(image, bodies.popout_any);
      if let Ok(found) = member_since {
@@ -3270,7 +3282,7 @@ index 0d29d7b..97f5941 100644
          #[cfg(any(windows, target_os = "linux"))]
          MODAL_DATES.store(found.modal_app, Ordering::Release);
          targets.push((
-@@ -1920,8 +2128,46 @@ pub fn install(image: &Image) -> String {
+@@ -1920,8 +2142,46 @@ pub fn install(image: &Image) -> String {
              &MEMBER_SINCE_TRAMP,
          ));
      }
@@ -3317,7 +3329,7 @@ index 0d29d7b..97f5941 100644
              #[cfg(windows)]
              if let Err(err) = role_section_calls(image, bodies.popout_any).and_then(|(sites, target)| {
                  for site in sites {
-@@ -1981,7 +2227,7 @@ pub fn install(image: &Image) -> String {
+@@ -1981,7 +2241,7 @@ pub fn install(image: &Image) -> String {
                  crate::log(&format!("profile_sections: {err}"));
              }
              format!(
@@ -3326,7 +3338,7 @@ index 0d29d7b..97f5941 100644
                  bodies.popout_any - image.base,
                  bodies
                      .about_div
-@@ -1990,11 +2236,14 @@ pub fn install(image: &Image) -> String {
+@@ -1990,11 +2250,14 @@ pub fn install(image: &Image) -> String {
                      |err| format!("no member since: {err}"),
                      |found| format!("member since at {:#x}", found.dates - image.base)
                  ),
