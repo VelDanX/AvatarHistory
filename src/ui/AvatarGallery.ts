@@ -152,8 +152,8 @@ function galleryTileNode(entry: GalleryEntry, viewable = false): Equicord.UiNode
     const content: Equicord.UiNode = viewable
         ? {
             type: "stack",
-            width: GALLERY_TILE_SLOT,
-            height: GALLERY_TILE_SLOT,
+            width: GALLERY_TILE_SIZE,
+            height: GALLERY_TILE_SIZE,
             align: "center",
             justify: "center",
             action: `gallery-view:${entry.key}`,

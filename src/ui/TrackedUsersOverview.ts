@@ -115,6 +115,7 @@ export function renderTrackedOverview(): Equicord.UiNode {
                             type: "stack",
                             gap: 2,
                             flexGrow: 1,
+                            align: "start",
                             children: [
                                 {
                                     type: "text",
