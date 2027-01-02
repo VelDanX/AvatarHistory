@@ -14,7 +14,7 @@ import { Logger } from "@utils/Logger";
 import { removeFromArray } from "@utils/misc";
 import definePlugin from "@utils/types";
 import { User } from "@vencord/discord-types";
-import { SettingsRouter } from "@webpack/common";
+import { SettingsRouter, UserStore } from "@webpack/common";
 
 import Plugins from "~plugins";
 
@@ -152,6 +152,20 @@ export default definePlugin({
         // why it is the one event that can land before loadStore() has read
         // anything — whenStoreLoaded() below defers it out of that window
         // instead of persisting over a not-yet-read store.
+        // A newly added friend must be tracked right away, not only after a
+        // later gateway event or manual profile view.
+        RELATIONSHIP_ADD(payload: { relationship?: any; user?: User; id?: string; type?: number; }) {
+            const relationship: any = payload?.relationship ?? payload;
+            if (Number(relationship?.type ?? payload?.type) !== 1) return;
+            if (!settings.store.trackFriends) return;
+            const user: Partial<User> | undefined = relationship?.user ?? payload?.user
+                ?? (typeof relationship?.id === "string" ? UserStore.getUser(relationship.id) as User | undefined : undefined);
+            if (!user?.id || typeof user.id !== "string") return;
+            whenStoreLoaded(() => {
+                if (!settings.store.trackFriends) return;
+                recordUserAvatar(user as User).catch(e => log.warn("RELATIONSHIP_ADD: failed to record", e));
+            });
+        },
         GUILD_MEMBERS_CHUNK_BATCH({ chunks }: { chunks?: Array<{ members?: Array<{ user?: Partial<User> }> }> }) {
             whenStoreLoaded(() => {
                 for (const chunk of chunks ?? []) {

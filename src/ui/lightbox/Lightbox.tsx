@@ -358,7 +358,10 @@ function AvatarLightbox({ source, initialIndex, initialKey, onClose }: {
     const autoTrackedFriend = !isSelf && settings.store.trackFriends && RelationshipStore.isFriend(userId);
     const isTrackedUser = isSelf ? settings.store.trackSelf : autoTrackedFriend || tracked.has(userId);
     const toggleTrack = () => {
-        void setTracked(userId, !tracked.has(userId)).catch(() => {
+        const next = !tracked.has(userId);
+        void setTracked(userId, next).then(() => {
+            if (next) return rememberCurrentAvatar(userId);
+        }).catch(() => {
             showToast({ text: "Failed to update tracking", variant: "critical" });
         });
     };
