@@ -11,6 +11,7 @@ import { openModal } from "@utils/modal";
 import { blobAssetPath, ensureAvatarBlob, hasLocalBlob, isImageUnavailable, localBlobAssetPath, removeLocalBlob, touchBlobPath, writeLocalBlob } from "../../store";
 import { getHistory, history, isTracked, removeRecord, clearUserHistory, setTracked, subscribeHistory } from "../../store";
 import { avatarUrlForRecord, recordCdnSize } from "../../cdnUrl";
+import { isKnownSelf } from "../../relationshipModel";
 import { settings } from "../../settings";
 import { captureUserFromStore, forgetAvatarEvidence, isFriend, rememberCurrentAvatar, resolveKnownUser, shouldTrack } from "../../tracking";
 import type { AvatarRecord } from "../../store";
@@ -334,7 +335,7 @@ function buildLightboxBody(source: LightboxSource, state: LightboxState): Equico
     const count = list.length;
     const hasNav = count > 1;
     const stage = stageConfig(hasNav);
-    const isSelf = UserStore.getCurrentUser()?.id === userId;
+    const isSelf = isKnownSelf(userId);
     const tracked = isTracked(userId);
     const autoFriend = !isSelf && settings.store.trackFriends && isFriend(userId);
     const trackingDisabled = isSelf || autoFriend;
@@ -1534,11 +1535,16 @@ function openLightbox(source: LightboxSource, startIndex: number, startKey?: str
                 }
                 const uid = currentUserId();
                 if (!uid) return;
-                const self = UserStore.getCurrentUser()?.id === uid;
+                const self = isKnownSelf(uid);
                 const auto = !self && settings.store.trackFriends && isFriend(uid);
                 if (self || auto) return;
                 const next = !isTracked(uid);
-                void setTracked(uid, next).catch(e => {
+                void setTracked(uid, next).then(() => {
+                    if (next) return rememberCurrentAvatar(uid).catch(e => {
+                        log.warn("Track avatar changes: failed to record", e);
+                        toast("Failed to record avatar", "critical");
+                    });
+                }).catch(e => {
                     log.warn("Failed to update tracking", uid, e);
                     toast("Failed to update tracking", "critical");
                 }).finally(() => refresh());

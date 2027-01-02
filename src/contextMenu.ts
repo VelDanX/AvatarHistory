@@ -5,10 +5,10 @@
  */
 
 import { addContextMenuItem } from "@api/ContextMenu";
-import { UserStore } from "@api/Stores";
 import { log } from "@utils/Logger";
 import { showToast } from "@utils/native";
 
+import { isKnownSelf } from "./relationshipModel";
 import { settings } from "./settings";
 import { isTracked, setTracked } from "./store";
 import { isFriend, rememberUserAvatar, syncRecentNow } from "./tracking";
@@ -49,8 +49,7 @@ export function registerContextMenus(cleanups: Array<() => void>): void {
                 render(context) {
                     const userId = context.userId;
                     if (!userId) return null;
-                    const me = UserStore.getCurrentUser();
-                    if (me?.id === userId) return null;
+                    if (isKnownSelf(userId)) return null;
                     if (settings.store.trackFriends && isFriend(userId)) {
                         return { label: "Tracked automatically (friend)", disabled: true };
                     }
@@ -59,8 +58,7 @@ export function registerContextMenus(cleanups: Array<() => void>): void {
                 onClick(event) {
                     const userId = event.userId;
                     if (!userId) return;
-                    const me = UserStore.getCurrentUser();
-                    if (me?.id === userId) return;
+                    if (isKnownSelf(userId)) return;
                     if (settings.store.trackFriends && isFriend(userId)) return;
                     const next = !isTracked(userId);
                     void setTracked(userId, next).then(() => {
@@ -76,8 +74,7 @@ export function registerContextMenus(cleanups: Array<() => void>): void {
                 label: "Sync recent avatars from Discord",
                 icon: "icons/Clock.svg",
                 render(context) {
-                    const me = UserStore.getCurrentUser();
-                    return context.userId && me?.id === context.userId ? {} : null;
+                    return context.userId && isKnownSelf(context.userId) ? {} : null;
                 },
                 onClick() {
                     void syncRecentNow().catch(e => {
@@ -92,8 +89,7 @@ export function registerContextMenus(cleanups: Array<() => void>): void {
                 icon: "icons/Trash.svg",
                 danger: true,
                 render(context) {
-                    const me = UserStore.getCurrentUser();
-                    return context.userId && me?.id === context.userId ? {} : null;
+                    return context.userId && isKnownSelf(context.userId) ? {} : null;
                 },
                 onClick() {
                     confirmResetHistory();

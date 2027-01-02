@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { RelationshipStore, UserStore } from "@api/Stores";
+import { UserStore } from "@api/Stores";
 
 import {
     DEFAULT_STAGGER_MS,
@@ -12,20 +12,11 @@ import {
     MAX_POLL_INTERVAL_MS,
     MIN_POLL_INTERVAL_MS
 } from "./config";
+import { allFriendIds, allSelfIds } from "./relationshipModel";
 import { getLastSeenAt, listTrackedUsers } from "./store";
 
 export function getFriendIds(): string[] {
-    const ids: string[] = [];
-    try {
-        for (const rel of RelationshipStore.getFriends()) {
-            const id = typeof rel?.id === "string" ? rel.id : typeof rel?.user?.id === "string" ? rel.user.id : undefined;
-            if (id) ids.push(id);
-        }
-    } catch {
-        // The store is a snapshot owned by the loader; an unavailable snapshot
-        // simply means there are no friends to add.
-    }
-    return ids;
+    return allFriendIds();
 }
 
 /** Target ids for the sweep (friends + tracked, minus self), stalest first. */
@@ -35,6 +26,7 @@ export function sweepTargetIds(includeFriends: boolean): string[] {
         for (const id of getFriendIds()) ids.add(id);
     }
     for (const id of listTrackedUsers()) ids.add(id);
+    for (const id of allSelfIds()) ids.delete(id);
     const self = UserStore.getCurrentUser();
     if (self?.id) ids.delete(self.id);
     return [...ids].sort((a, b) => getLastSeenAt(a) - getLastSeenAt(b));

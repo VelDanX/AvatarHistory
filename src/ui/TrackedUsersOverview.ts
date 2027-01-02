@@ -8,6 +8,7 @@ import { UserStore } from "@api/Stores";
 import { log } from "@utils/Logger";
 
 import { getFriendIds } from "../poll";
+import { allSelfIds, isKnownSelf } from "../relationshipModel";
 import { settings } from "../settings";
 import { isTracked, listTrackedUsers, setTracked } from "../store";
 import { isFriend, resolveKnownUser } from "../tracking";
@@ -26,15 +27,17 @@ function overviewEntries(): OverviewEntry[] {
     if (settings.store.trackFriends) {
         for (const id of getFriendIds()) ids.add(id);
     }
-    if (self && settings.store.trackSelf) ids.add(self.id);
+    if (settings.store.trackSelf) {
+        for (const id of allSelfIds()) ids.add(id);
+    }
     const entries: OverviewEntry[] = [...ids].map(id => {
-        const source = self && id === self.id
+        const source = isKnownSelf(id)
             ? "self"
             : settings.store.trackFriends && isFriend(id)
                 ? "friend"
                 : "manual";
         const name = source === "self"
-            ? (self ? nameOf(self) : undefined) ?? "Unknown user"
+            ? (self?.id === id ? nameOf(self) : undefined) ?? displayNameFor(id)
             : displayNameFor(id);
         return { id, name, source };
     });

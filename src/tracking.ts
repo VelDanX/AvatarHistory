@@ -40,6 +40,14 @@ import {
 } from "./store";
 import { buildAvatarRecord, formatFromHash, sameHash } from "./store/types";
 import type { AvatarFormat, AvatarRecord } from "./store/types";
+import {
+    allFriendIds,
+    isFriendOfAccount,
+    isFriendOfAnyAccount,
+    isKnownSelf,
+    isSelfOfAccount,
+    knownAccountIds
+} from "./relationshipModel";
 
 export interface KnownUser {
     id: string;
@@ -138,6 +146,11 @@ export function resolveKnownUser(userId: string): KnownUser | undefined {
 }
 
 export function isFriend(userId: string): boolean {
+    if (isFriendOfAnyAccount(userId)) return true;
+    // Once gateway READY data has populated at least one account, the model is
+    // authoritative and the host-wide RelationshipStore is unreliable under
+    // multi-account. Only fall back before the first READY.
+    if (knownAccountIds().length > 0) return false;
     try {
         const rel = RelationshipStore.getRelationship(userId);
         if (rel) return Number(rel.type) === 1;
@@ -152,12 +165,16 @@ export function isFriend(userId: string): boolean {
     }
 }
 
-export function shouldTrack(userId: string): boolean {
+export function shouldTrack(userId: string, accountId?: string): boolean {
     if (!userId) return false;
-    const self = UserStore.getCurrentUser();
-    if (self?.id && userId === self.id) return settings.store.trackSelf;
+    if (isSelfOfAccount(accountId, userId)) return settings.store.trackSelf;
     if (isTracked(userId)) return true;
-    return settings.store.trackFriends && isFriend(userId);
+    if (!settings.store.trackFriends) return false;
+    if (accountId && isFriendOfAccount(accountId, userId)) return true;
+    // An account whose READY has populated the model is authoritative for that
+    // account: do not fall back to another account's friend list.
+    if (accountId && knownAccountIds().includes(accountId)) return false;
+    return isFriend(userId);
 }
 
 function delayedUserIds(now = Date.now()): (userId: string) => boolean {
@@ -446,10 +463,10 @@ async function recordAvatarHash(userId: string, hash: string, avatarId?: string,
     return true;
 }
 
-export function recordUserIfChanged(user?: Partial<KnownUser>): Promise<void> | undefined {
+export function recordUserIfChanged(user?: Partial<KnownUser>, accountId?: string): Promise<void> | undefined {
     if (!user || typeof user.id !== "string") return;
     if (user.avatar === undefined) return;
-    if (!shouldTrack(user.id)) return;
+    if (!shouldTrack(user.id, accountId)) return;
     if (user.avatar === null) {
         setLastSeen(user.id);
         return;
@@ -520,17 +537,13 @@ export function fillHistoryGaps(): Promise<void> {
 
 async function fillHistoryGapsNow(): Promise<void> {
     const generation = getStoreGeneration();
-    const self = UserStore.getCurrentUser();
     const ids = new Set<string>(listTrackedUsers());
     if (settings.store.trackFriends) {
-        for (const rel of RelationshipStore.getFriends()) {
-            const id = typeof rel?.id === "string" ? rel.id : rel?.user?.id;
-            if (typeof id === "string" && id) ids.add(id);
-        }
+        for (const id of allFriendIds()) ids.add(id);
     }
     for (const id of ids) {
         if (generation !== getStoreGeneration()) return;
-        if (self?.id && id === self.id) continue;
+        if (isKnownSelf(id)) continue;
         const user = resolveKnownUser(id);
         if (!user || user.avatar === undefined) continue;
         if (user.avatar === null) {
