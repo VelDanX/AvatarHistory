@@ -157,7 +157,7 @@ function galleryTileNode(entry: GalleryEntry, viewable = false): Equicord.UiNode
             align: "center",
             justify: "center",
             action: `gallery-view:${entry.key}`,
-            hoverBackground: "#00000000",
+            hoverBackground: "#ffffff12",
             children: [imageChild]
         }
         : imageChild;
