@@ -20,6 +20,9 @@ interface OverviewEntry {
     source: "self" | "friend" | "manual";
 }
 
+const TRACKED_PAGE_SIZE = 12;
+let trackedPage = 0;
+
 function overviewEntries(): OverviewEntry[] {
     const self = UserStore.getCurrentUser();
     const ids = new Set<string>();
@@ -52,14 +55,54 @@ function sourceBadge(source: "self" | "friend" | "manual"): Equicord.UiNode {
 
 export function renderTrackedOverview(): Equicord.UiNode {
     const entries = overviewEntries();
+    const pages = Math.max(1, Math.ceil(entries.length / TRACKED_PAGE_SIZE));
+    if (trackedPage >= pages) trackedPage = pages - 1;
+    if (trackedPage < 0) trackedPage = 0;
+    const pageEntries = entries.slice(trackedPage * TRACKED_PAGE_SIZE, (trackedPage + 1) * TRACKED_PAGE_SIZE);
+    const pager: Equicord.UiNode[] = [];
+    if (pages > 1) {
+        pager.push(
+            {
+                type: "button",
+                id: "avh-tracked-page-prev",
+                label: "Previous",
+                variant: "secondary",
+                action: "tracked-page-prev",
+                disabled: trackedPage === 0
+            },
+            {
+                type: "text",
+                text: `${trackedPage + 1} / ${pages}`,
+                size: 12,
+                color: "muted"
+            },
+            {
+                type: "button",
+                id: "avh-tracked-page-next",
+                label: "Next",
+                variant: "secondary",
+                action: "tracked-page-next",
+                disabled: trackedPage >= pages - 1
+            }
+        );
+    }
     const children: Equicord.UiNode[] = [
         {
             type: "row",
             gap: 8,
             align: "center",
+            justify: "between",
             children: [
-                { type: "text", text: "Tracked users", size: 15, weight: 600, color: "muted" },
-                { type: "text", text: "· " + entries.length, size: 12, color: "muted" }
+                {
+                    type: "row",
+                    gap: 8,
+                    align: "center",
+                    children: [
+                        { type: "text", text: "Tracked users", size: 15, weight: 600, color: "muted" },
+                        { type: "text", text: "· " + entries.length, size: 12, color: "muted" }
+                    ]
+                },
+                { type: "row", gap: 8, align: "center", children: pager }
             ]
         }
     ];
@@ -74,7 +117,7 @@ export function renderTrackedOverview(): Equicord.UiNode {
         return { type: "stack", gap: 8, children };
     }
 
-    const rows: Equicord.UiNode[] = entries.map(entry => {
+    const rows: Equicord.UiNode[] = pageEntries.map(entry => {
         const right: Equicord.UiNode[] = [sourceBadge(entry.source)];
         if (entry.source === "manual") {
             right.push({
@@ -161,6 +204,11 @@ export function renderTrackedOverview(): Equicord.UiNode {
 }
 
 export function handleTrackedOverviewAction(action: string): void {
+    if (action === "tracked-page-prev" || action === "tracked-page-next") {
+        trackedPage = Math.max(0, trackedPage + (action === "tracked-page-next" ? 1 : -1));
+        redrawSettings();
+        return;
+    }
     if (action.startsWith("copy-id:")) {
         const userId = action.slice(8);
         if (userId) copyText(userId, "User ID copied", "Failed to copy user ID");
