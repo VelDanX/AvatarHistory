@@ -24,6 +24,7 @@ export interface GatewayContext {
 
 const accounts = new Map<string, AccountState>();
 const knownSelfIds = new Set<string>();
+const knownUsers = new Map<string, { id: string; username?: string; global_name?: string | null; globalName?: string | null; avatar?: string | null; }>();
 
 export function accountIdFromContext(context?: GatewayContext | null): string | undefined {
     return typeof context?.accountId === "string" && context.accountId
@@ -40,6 +41,27 @@ function stateFor(accountId: string): AccountState {
     return state;
 }
 
+export function rememberUser(user: any): void {
+    if (!user || typeof user !== "object" || typeof user.id !== "string" || !user.id) return;
+    const previous = knownUsers.get(user.id);
+    knownUsers.set(user.id, {
+        id: user.id,
+        username: user.username ?? previous?.username,
+        global_name: user.global_name ?? previous?.global_name,
+        globalName: user.globalName ?? previous?.globalName,
+        avatar: user.avatar !== undefined ? user.avatar : previous?.avatar
+    });
+}
+
+export function rememberUsers(users: Iterable<any> | undefined): void {
+    if (!users) return;
+    for (const user of users) rememberUser(user);
+}
+
+export function knownUser(userId: string) {
+    return knownUsers.get(userId);
+}
+
 function relationshipId(relationship: any): string | undefined {
     if (typeof relationship?.id === "string") return relationship.id;
     if (typeof relationship?.user_id === "string") return relationship.user_id;
@@ -50,6 +72,8 @@ function relationshipId(relationship: any): string | undefined {
 export function applyReady(accountId: string | undefined, data: any): void {
     if (!accountId) return;
     const state = stateFor(accountId);
+    rememberUsers(data?.users);
+    rememberUser(data?.user);
     const selfId = data?.user?.id;
     if (typeof selfId === "string" && selfId) {
         state.selfId = selfId;
@@ -70,6 +94,7 @@ export function applyRelationshipAdd(accountId: string | undefined, data: any): 
     if (!accountId) return;
     const relationship = data?.relationship ?? data;
     if (Number(relationship?.type) !== 1) return;
+    rememberUser(relationship?.user);
     const id = relationshipId(relationship);
     if (!id) return;
     stateFor(accountId).friends.add(id);

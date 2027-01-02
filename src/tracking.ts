@@ -46,7 +46,8 @@ import {
     isFriendOfAnyAccount,
     isKnownSelf,
     isSelfOfAccount,
-    knownAccountIds
+    knownAccountIds,
+    knownUser
 } from "./relationshipModel";
 
 export interface KnownUser {
@@ -113,6 +114,8 @@ function noteRestUnavailable(): void {
 
 export function resolveKnownUser(userId: string): KnownUser | undefined {
     if (typeof userId !== "string" || !userId) return undefined;
+    const fromGateway = knownUser(userId);
+    if (fromGateway) return fromGateway as KnownUser;
     try {
         const me = UserStore.getCurrentUser();
         if (me?.id === userId && me.avatar !== undefined) return me as KnownUser;

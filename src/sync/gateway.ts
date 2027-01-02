@@ -12,7 +12,8 @@ import {
     applyRelationshipAdd,
     applyRelationshipRemove,
     type GatewayContext,
-    isSelfOfAccount
+    isSelfOfAccount,
+    rememberUser
 } from "../relationshipModel";
 import { whenStoreLoaded } from "../services";
 import { settings } from "../settings";
@@ -36,6 +37,7 @@ function recordFromGateway(source: string, rawUser: unknown, accountId?: string,
         return finish();
     }
     const user = rawUser as KnownUser;
+    rememberUser(user);
     const userId = user.id;
     if (typeof userId !== "string" || !userId || user.avatar === undefined) return finish();
 
