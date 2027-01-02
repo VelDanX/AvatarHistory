@@ -182,8 +182,10 @@ export function migratePollIntervalSetting(): void {
     // Migrations go through the quiet store so each key is written once.
     const stored = SettingsStore.plain.plugins.AvatarHistory as Record<string, unknown> | undefined;
     if (!stored) return;
+    let changed = false;
 
     if (Object.hasOwn(stored, "pollIntervalMinutes")) {
+        changed = true;
         if (!Object.hasOwn(stored, "pollIntervalSeconds")) {
             const minutes = stored.pollIntervalMinutes;
             if (typeof minutes === "number" && minutes > 0) {
@@ -197,9 +199,12 @@ export function migratePollIntervalSetting(): void {
     }
 
     if (Object.hasOwn(stored, "pollIntervalAuto")) {
+        changed = true;
         if (stored.pollIntervalAuto === false && typeof stored.pollIntervalMode !== "string") {
             stored.pollIntervalMode = "manual";
         }
         delete stored.pollIntervalAuto;
     }
+
+    if (changed) SettingsStore.markAsChanged();
 }
